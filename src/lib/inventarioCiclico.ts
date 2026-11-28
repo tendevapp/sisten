@@ -45,11 +45,27 @@ export const ROTULO_CRITERIO: Record<CriterioCurva, string> = {
 
 export type ClasseCurva = 'A' | 'B' | 'C';
 
+/**
+ * Depósitos que não entram no inventário: 0105 (transferência para a
+ * Produção), 0006 (ajuste sistêmico do inventário) e 0090 (depósito virtual de
+ * faturamento dos tramos). Espelha `alm_inv_deposito_conta()` do banco.
+ */
+export const DEPOSITOS_FORA_DO_INVENTARIO: ReadonlySet<string> = new Set(['0105', '0006', '0090']);
+
+export function depositoForaDoInventario(deposito?: string | null): boolean {
+  const d = String(deposito ?? '').trim();
+  return d !== '' && DEPOSITOS_FORA_DO_INVENTARIO.has(d.padStart(4, '0'));
+}
+
 export interface CandidatoInventario {
+  /** `chaveMaterial` — o inventário conta o material, não o material × depósito. */
   chave: string;
   material: string;
   descricao: string;
+  /** Depósito de referência do item: o de maior quantidade entre os escolhidos. */
   deposito: string;
+  /** Depósitos cujo saldo entra na comparação (todos, menos os de fora do inventário). */
+  depositos: string[];
   unidade: string;
   classe: ClasseCurva;
   /** Posição na curva, 1 = maior. */
@@ -60,14 +76,21 @@ export function chaveItem(material: string, deposito: string): string {
   return `${normalizeCode(material)}|${String(deposito).trim().padStart(4, '0')}`;
 }
 
+/** Chave do item no Inventário Cíclico: o material, sem zeros à esquerda. */
+export function chaveMaterial(material: string): string {
+  return normalizeCode(material);
+}
+
 /**
- * Candidatos a contagem: uma linha por material × depósito da ZL0024 nos
- * depósitos escolhidos (lista vazia = todos), classificados na curva.
+ * Candidatos a contagem: uma linha por material, classificada na curva.
  *
- * A classe é calculada sobre o conjunto filtrado — "os 80/20 do depósito
- * 0001" é justamente o que o almoxarife quer contar. Item entra na classe A
- * enquanto o acumulado ANTES dele não passou de 80%, então sempre há ao
- * menos um A quando existe valor; sem valor nenhum (score 0) é C.
+ * O saldo comparado é a soma de todos os depósitos da ZL0024, menos os de
+ * `DEPOSITOS_FORA_DO_INVENTARIO` — material que chegou no 1000 (recebimento)
+ * e já está na prateleira do 0002 bate com a contagem (28/11, INV-281126-03).
+ * Os depósitos escolhidos (lista vazia = todos) dizem quais materiais entram,
+ * e a classe é calculada sobre esse conjunto. Item entra na classe A enquanto
+ * o acumulado ANTES dele não passou de 80%, então sempre há ao menos um A
+ * quando existe valor; sem valor nenhum (score 0) é C.
  */
 export function montarCandidatos(
   estoque: EstoqueItem[],
@@ -79,44 +102,50 @@ export function montarCandidatos(
   const consumo = new Map<string, number>();
   giro.forEach((g) => consumo.set(normalizeCode(g.material), Number(g.valor_consumido) || 0));
 
-  const porChave = new Map<string, { material: string; descricao: string; deposito: string; unidade: string; score: number }>();
+  const porMaterial = new Map<string, {
+    material: string; descricao: string; unidade: string; score: number; qtdPorDeposito: Map<string, number>;
+  }>();
   estoque.forEach((e) => {
-    // O material vai à RPC como está na ZL0024 (ela compara texto exato);
-    // o código normalizado só casa com o giro e forma a chave.
+    // O material vai à RPC como está na ZL0024; o código normalizado casa com
+    // o giro e forma a chave.
     const material = String(e.material ?? '').trim();
     const deposito = String(e.deposito ?? '').trim().padStart(4, '0');
-    if (!material || !e.deposito) return;
-    if (filtro.size > 0 && !filtro.has(deposito)) return;
-    const chave = chaveItem(material, deposito);
-    const atual = porChave.get(chave);
-    const valorLinha = Number(e.valor_total) || 0;
-    if (atual) {
-      if (criterio === 'valor') atual.score += valorLinha;
-      return;
+    if (!material || !e.deposito || depositoForaDoInventario(deposito)) return;
+    const chave = chaveMaterial(material);
+    let atual = porMaterial.get(chave);
+    if (!atual) {
+      atual = {
+        material,
+        descricao: e.txt_breve_material || '',
+        unidade: e.umb || '',
+        score: criterio === 'valor' ? 0 : consumo.get(chave) || 0,
+        qtdPorDeposito: new Map(),
+      };
+      porMaterial.set(chave, atual);
     }
-    porChave.set(chave, {
-      material,
-      descricao: e.txt_breve_material || '',
-      deposito,
-      unidade: e.umb || '',
-      score: criterio === 'valor' ? valorLinha : consumo.get(normalizeCode(material)) || 0,
-    });
+    if (criterio === 'valor') atual.score += Number(e.valor_total) || 0;
+    atual.qtdPorDeposito.set(deposito, (atual.qtdPorDeposito.get(deposito) ?? 0) + (Number(e.quantidade) || 0));
   });
 
-  const lista = Array.from(porChave.entries()).sort(
-    (a, b) => b[1].score - a[1].score || a[1].material.localeCompare(b[1].material),
-  );
+  const lista = Array.from(porMaterial.entries())
+    .filter(([, v]) => filtro.size === 0 || [...v.qtdPorDeposito.keys()].some((d) => filtro.has(d)))
+    .sort((a, b) => b[1].score - a[1].score || a[1].material.localeCompare(b[1].material));
   const total = lista.reduce((s, [, v]) => s + Math.max(v.score, 0), 0);
   let acumulado = 0;
   return lista.map(([chave, v], i) => {
     const antes = total > 0 ? acumulado / total : 1;
     acumulado += Math.max(v.score, 0);
     const classe: ClasseCurva = v.score <= 0 || total <= 0 ? 'C' : antes < 0.8 ? 'A' : antes < 0.95 ? 'B' : 'C';
+    const todos = [...v.qtdPorDeposito.keys()].sort();
+    const referencia = [...v.qtdPorDeposito.entries()]
+      .filter(([d]) => filtro.size === 0 || filtro.has(d))
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0];
     return {
       chave,
       material: v.material,
       descricao: v.descricao,
-      deposito: v.deposito,
+      deposito: referencia,
+      depositos: todos,
       unidade: v.unidade,
       classe,
       posicao: i + 1,
@@ -312,13 +341,15 @@ export function rotuloDias(dias: number): string {
 export function historicoPorItem(
   // Só a quantidade de contagens importa: aceita a lista leve do histórico completo.
   inventarios: { data: string; itens: (Pick<ItemInventario, 'material' | 'deposito' | 'status'> & { contagens: readonly unknown[] })[] }[],
+  /** Chave do item; padrão material × depósito (Análise). O Inventário Cíclico usa só o material. */
+  chaveDe: (i: Pick<ItemInventario, 'material' | 'deposito'>) => string = (i) => chaveItem(i.material, i.deposito),
 ): Map<string, HistoricoItem> {
   const mapa = new Map<string, HistoricoItem>();
   const datasPorItem = new Map<string, Set<string>>();
   inventarios.forEach((inv) => {
     inv.itens.forEach((i) => {
       if (i.contagens.length === 0) return;
-      const chave = chaveItem(i.material, i.deposito);
+      const chave = chaveDe(i);
       const atual = mapa.get(chave);
       const divergiu = i.status === 'divergente';
       if (!atual) {
@@ -338,8 +369,15 @@ export function historicoPorItem(
   return mapa;
 }
 
+/** Histórico do Inventário Cíclico: por material, qualquer que seja o depósito do item. */
+export function historicoPorMaterial(
+  inventarios: Parameters<typeof historicoPorItem>[0],
+): Map<string, HistoricoItem> {
+  return historicoPorItem(inventarios, (i) => chaveMaterial(i.material));
+}
+
 export interface CoberturaInventario {
-  /** Itens (material × depósito) na ZL0024. */
+  /** Materiais na ZL0024 (fora dos depósitos que não entram no inventário). */
   total: number;
   /** Desses, quantos já foram contados ao menos uma vez. */
   inventariados: number;
@@ -347,8 +385,9 @@ export interface CoberturaInventario {
 }
 
 /**
- * Quanto do almoxarifado já passou por inventário. Base = posição atual da
- * ZL0024 (material × depósito); `depositos` vazio = todos.
+ * Quanto do almoxarifado já passou por inventário. Base = materiais da posição
+ * atual da ZL0024 com saldo nos depósitos escolhidos (vazio = todos, menos os
+ * de fora do inventário). `historico` vem de `historicoPorMaterial`.
  */
 export function coberturaInventario(
   estoque: EstoqueItem[],
@@ -360,8 +399,9 @@ export function coberturaInventario(
   estoque.forEach((e) => {
     if (!e.material || !e.deposito) return;
     const dep = String(e.deposito).trim().padStart(4, '0');
+    if (depositoForaDoInventario(dep)) return;
     if (filtro.size > 0 && !filtro.has(dep)) return;
-    chaves.add(chaveItem(String(e.material), dep));
+    chaves.add(chaveMaterial(String(e.material)));
   });
   let inventariados = 0;
   chaves.forEach((c) => { if (historico.has(c)) inventariados += 1; });

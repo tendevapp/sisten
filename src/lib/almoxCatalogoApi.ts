@@ -153,12 +153,14 @@ export interface SalvarItemCatalogoPayload {
 }
 
 /**
- * Depósitos desconsiderados no saldo de estoque do almoxarifado no cadastro de itens.
- * O depósito 0105 (Transferência Produção) representa materiais já transferidos
- * para o chão de fábrica / linhas de produção, não fazendo parte do saldo físico
- * disponível no estoque do almoxarifado.
+ * Depósitos desconsiderados no saldo de estoque do almoxarifado no cadastro de itens
+ * (e no Ctrl+K, `alm_situacao_material`, e no Inventário Cíclico):
+ * - 0105 (Transferência Produção): material já transferido para o chão de fábrica;
+ * - 0006 (Inventário): ajuste sistêmico do estoque;
+ * - 0090 (CAPS): depósito virtual de faturamento dos tramos.
+ * Nenhum deles é saldo físico disponível no almoxarifado.
  */
-export const DEPOSITOS_EXCLUIDOS_SALDO_CATALOGO: ReadonlySet<string> = new Set(['0105']);
+export const DEPOSITOS_EXCLUIDOS_SALDO_CATALOGO: ReadonlySet<string> = new Set(['0105', '0006', '0090']);
 
 export function ehDepositoExcluidoSaldo(deposito?: string | null): boolean {
   if (!deposito) return false;

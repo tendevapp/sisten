@@ -15,11 +15,10 @@
 import type { EstoqueGiro, EstoqueItem, Profile } from '../types';
 import { localDb } from '../db/localDb';
 import { normalizeCode } from './almoxarifado';
-import { chaveItem, itemEncerrado, montarCandidatos, type CriterioCurva, type ItemInventario } from './inventarioCiclico';
+import { chaveMaterial, itemEncerrado, montarCandidatos, type CriterioCurva, type ItemInventario } from './inventarioCiclico';
 import {
   adicionarItensInventario, buscarInventario, criarInventario, excluirInventario, listarInventariosAbertos, removerItemInventario, type InventarioRow,
 } from './inventarioCiclicoApi';
-import { ehDepositoExcluidoSaldo } from './almoxCatalogoApi';
 import { hojeISO } from './recebimentoAlmox';
 
 /**
@@ -80,9 +79,10 @@ export type ResultadoPreparoContagem =
 
 /**
  * Deixa o material pronto para contar e diz em qual item de qual inventário.
- * Depósitos: os da última seleção do aparelho; se o material não está em
- * nenhum deles, todos em que tem saldo — fora o 0105 (transferência para a
- * Produção), que não é estoque do almoxarifado.
+ * O item é o material: o saldo comparado soma os depósitos dele, menos os de
+ * fora do inventário (0105, 0006, 0090). O depósito de referência sai da
+ * última seleção do aparelho; se o material não está em nenhum deles, do
+ * depósito em que tem mais.
  *
  * `continuar` é conferido logo antes de gravar: na rede do pátio a busca dos
  * inventários pode levar mais de um minuto, e quem já saiu da tela não deve
@@ -97,18 +97,20 @@ export async function prepararContagemDoMaterial(
 ): Promise<ResultadoPreparoContagem> {
   const pref = lerPreferenciasInventario();
   const alvo = normalizeCode(codigo);
-  const doMaterialEm = (base: EstoqueItem[]) => montarCandidatos(base, giro, pref.criterio, [])
-    .filter((c) => normalizeCode(c.material) === alvo && !ehDepositoExcluidoSaldo(c.deposito));
-  let doMaterial = doMaterialEm(estoque);
+  const doMaterialEm = (base: EstoqueItem[]) => {
+    const linhas = base.filter((e) => normalizeCode(e.material) === alvo);
+    return montarCandidatos(linhas, giro, pref.criterio, pref.depositos)[0]
+      ?? montarCandidatos(linhas, giro, pref.criterio, [])[0];
+  };
+  let candidato = doMaterialEm(estoque);
   // Cópia do aparelho pode ser de antes da última importação: confere no servidor antes de recusar.
-  if (doMaterial.length === 0) doMaterial = doMaterialEm(await localDb.fetchEstoque(true));
-  if (doMaterial.length === 0) return { tipo: 'fora_zl0024' };
+  if (!candidato) candidato = doMaterialEm(await localDb.fetchEstoque(true));
+  if (!candidato) return { tipo: 'fora_zl0024' };
 
-  const preferidos = pref.depositos.map((d) => d.trim().padStart(4, '0'));
-  const naPreferencia = doMaterial.filter((c) => preferidos.includes(c.deposito));
-  const candidatos = naPreferencia.length > 0 ? naPreferencia : doMaterial;
-  const chaves = new Set(candidatos.map((c) => c.chave));
-  const doAlvo = (i: ItemInventario) => chaves.has(chaveItem(i.material, i.deposito));
+  const candidatos = [candidato];
+  const chaveAlvo = candidato.chave;
+  // Qualquer depósito: item aberto antes da contagem por material também serve.
+  const doAlvo = (i: ItemInventario) => chaveMaterial(i.material) === chaveAlvo;
   const aberto = (inv: InventarioRow) => inv.status === 'aberto';
 
   let lista = await listarInventariosAbertos();
@@ -130,10 +132,10 @@ export async function prepararContagemDoMaterial(
   let inventarioId: string;
   let novas: Set<string>;
   if (meu) {
-    const faltam = itens.filter((i) => !meu.itens.some((x) => chaveItem(x.material, x.deposito) === chaveItem(i.material, i.deposito)));
+    const faltam = itens.filter((i) => !meu.itens.some((x) => chaveMaterial(x.material) === chaveMaterial(i.material)));
     if (faltam.length > 0) await adicionarItensInventario(meu.id, faltam);
     inventarioId = meu.id;
-    novas = new Set(faltam.map((i) => chaveItem(i.material, i.deposito)));
+    novas = new Set(faltam.map((i) => chaveMaterial(i.material)));
   } else {
     const r = await criarInventario({
       data: hoje,
@@ -143,7 +145,7 @@ export async function prepararContagemDoMaterial(
       criado_por_nome: user.name,
     }, itens);
     inventarioId = r.id;
-    novas = new Set(itens.map((i) => chaveItem(i.material, i.deposito)));
+    novas = new Set(itens.map((i) => chaveMaterial(i.material)));
   }
 
   lista = await listarInventariosAbertos();
@@ -155,7 +157,7 @@ export async function prepararContagemDoMaterial(
   const criado: CriadoPeloAtalho = {
     inventarioId,
     inventarioCriado: !meu,
-    itemIds: inv.itens.filter((i) => novas.has(chaveItem(i.material, i.deposito))).map((i) => i.id),
+    itemIds: inv.itens.filter((i) => novas.has(chaveMaterial(i.material))).map((i) => i.id),
   };
   return { tipo: 'pronto', inventario: inv, item, inventarios: lista, criado };
 }

@@ -489,6 +489,9 @@ describe('exclusão do depósito 0105 e formatação de saldo', () => {
     expect(ehDepositoExcluidoSaldo('0105')).toBe(true);
     expect(ehDepositoExcluidoSaldo('105')).toBe(true);
     expect(ehDepositoExcluidoSaldo(' 0105 ')).toBe(true);
+    expect(ehDepositoExcluidoSaldo('0006')).toBe(true);
+    expect(ehDepositoExcluidoSaldo('90')).toBe(true);
+    expect(ehDepositoExcluidoSaldo('1000')).toBe(false);
     expect(ehDepositoExcluidoSaldo('0001')).toBe(false);
     expect(ehDepositoExcluidoSaldo('0002')).toBe(false);
     expect(ehDepositoExcluidoSaldo('0004')).toBe(false);

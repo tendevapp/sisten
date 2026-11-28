@@ -1,4 +1,4 @@
-import { chaveItem, diasEntre, type CandidatoInventario, type HistoricoItem } from './inventarioCiclico';
+import { chaveMaterial, depositoForaDoInventario, diasEntre, type CandidatoInventario, type HistoricoItem } from './inventarioCiclico';
 import type { EstoqueItem } from '../types';
 
 export const CAUSAS_INVENTARIO = {
@@ -45,8 +45,10 @@ export function sugerirEscopoRapido(
 ): EstimativaEscopo {
   if (!Number.isFinite(minutosDisponiveis) || minutosDisponiveis <= 0 || !Number.isFinite(minutosPorItem) || minutosPorItem <= 0) return { itens: [], minutos: 0, excluidosPendencia: 0 };
   const enderecos = new Map<string, Set<string>>();
+  // Por material (a chave do candidato): endereços de todos os depósitos que entram na soma.
   for (const e of estoque) {
-    const k = chaveItem(String(e.material), String(e.deposito));
+    if (depositoForaDoInventario(e.deposito)) continue;
+    const k = chaveMaterial(String(e.material));
     const set = enderecos.get(k) ?? new Set<string>();
     if (e.posicao_estoque?.trim()) set.add(e.posicao_estoque.trim());
     enderecos.set(k, set);

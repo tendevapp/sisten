@@ -30,8 +30,8 @@ import { formatDeposito, ordenarDepositos } from '../../lib/almoxarifado';
 import { formatDateBR, formatDateTimeBR, formatQtd } from '../../lib/format';
 import { extrairPalavrasChave, casarTokens } from '../../lib/buscaKeywords';
 import {
-  FORM_CODIGO_INVENTARIO, MAX_CONTAGENS, ROTULO_CRITERIO, ROTULO_STATUS_ITEM, chaveItem, coberturaInventario, diasEntre,
-  historicoPorItem, itemEncerrado, montarCandidatos, podeExcluirInventario, proximaContagem, resumirInventario, rotuloDias,
+  FORM_CODIGO_INVENTARIO, MAX_CONTAGENS, ROTULO_CRITERIO, ROTULO_STATUS_ITEM, chaveMaterial, coberturaInventario, diasEntre,
+  historicoPorMaterial, itemEncerrado, montarCandidatos, podeExcluirInventario, proximaContagem, resumirInventario, rotuloDias,
   type CandidatoInventario, type ClasseCurva, type CoberturaInventario, type CriterioCurva, type HistoricoItem,
   type ItemInventario, type StatusItemInventario,
 } from '../../lib/inventarioCiclico';
@@ -311,7 +311,7 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
     return agruparPorData(filtrados, diaLocal(agora), diaLocal(ontem));
   }, [filtrados]);
 
-  const historico = useMemo(() => historicoPorItem(historicoCompleto ?? inventarios), [historicoCompleto, inventarios]);
+  const historico = useMemo(() => historicoPorMaterial(historicoCompleto ?? inventarios), [historicoCompleto, inventarios]);
   const cobertura = useMemo(() => coberturaInventario(estoque, historico), [estoque, historico]);
 
   const emAberto = inventarios.filter((i) => i.status === 'aberto').length;
@@ -542,7 +542,7 @@ function Indicador({ rotulo, valor, destaque, critico, onClick, dica }: {
   );
 }
 
-/** Quanto do almoxarifado (material × depósito na ZL0024) já foi contado ao menos uma vez. */
+/** Quanto do almoxarifado (materiais da ZL0024) já foi contado ao menos uma vez. */
 function PainelCobertura({ cobertura, carregando, rotulo = 'Cobertura do almoxarifado' }: {
   cobertura: CoberturaInventario;
   carregando?: boolean;
@@ -570,7 +570,7 @@ function PainelCobertura({ cobertura, carregando, rotulo = 'Cobertura do almoxar
         </div>
       </div>
       <p className="mt-1 text-[10px]" style={{ color: 'var(--ink-muted)' }}>
-        Item = material × depósito na posição atual da ZL0024; inventariado = contado ao menos uma vez.
+        Item = material na posição atual da ZL0024 (sem os depósitos 0105, 0006 e 0090); inventariado = contado ao menos uma vez.
       </p>
     </div>
   );
@@ -713,7 +713,7 @@ function ModalSelecaoItens({
   const tempoMin = tempo.trim() ? Number(tempo.replace(',', '.')) * (unidadeTempo === 'minutos' ? 1 : unidadeTempo === 'horas' ? 60 : horasJornada * 60) : 30;
 
   const jaNoInventario = useMemo(
-    () => new Set((inventario?.itens || []).map((i) => chaveItem(i.material, i.deposito))),
+    () => new Set((inventario?.itens || []).map((i) => chaveMaterial(i.material))),
     [inventario],
   );
 
@@ -819,8 +819,8 @@ function ModalSelecaoItens({
       </ModalHeader>
       <ModalBody className="space-y-4">
         <div className="rounded-xl border p-3 text-xs" style={{ borderColor: 'var(--hairline)' }}>
-          <strong>Seleção exclusiva por material e depósito</strong>
-          <p>Ao marcar, o item fica reservado nesta seleção. Itens em outra seleção ou inventário em andamento não podem ser marcados. Ao fechar, a seleção é liberada; sem renovação, as reservas temporárias expiram em até 2 minutos.</p>
+          <strong>Seleção exclusiva por material</strong>
+          <p>O saldo comparado é a soma dos depósitos do material, sem 0105, 0006 e 0090. Ao marcar, o item fica reservado nesta seleção. Itens em outra seleção ou inventário em andamento não podem ser marcados. Ao fechar, a seleção é liberada; sem renovação, as reservas temporárias expiram em até 2 minutos.</p>
           {!reservas.pronto && !reservas.erro && <p role="status">Verificando disponibilidade…</p>}
           {reservas.erro && <p role="alert" className="text-rose-600">{reservas.erro}</p>}
           <button type="button" onClick={() => void reservas.atualizar()} disabled={reservas.ocupado} className="mt-1 font-bold underline">Atualizar disponibilidade</button>
@@ -970,7 +970,7 @@ function ModalSelecaoItens({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-xs font-bold" style={{ color: 'var(--ink-primary)' }}>{c.descricao || '—'}</span>
                   <span className="block text-[11px] font-mono" style={{ color: 'var(--ink-muted)' }}>
-                    {c.material} · {formatDeposito(c.deposito)} · {c.unidade}
+                    {c.material} · {c.depositos.length > 1 ? `Dep. ${c.depositos.join(' + ')}` : formatDeposito(c.deposito)} · {c.unidade}
                   </span>
                   <ChipsHistorico h={historico.get(c.chave)} hoje={hoje} />
                   {reserva && <span className="mt-1 block text-[11px] font-bold" style={{ color: 'var(--status-serious)' }}>Reservado por {reserva.responsavel}{reserva.inventario ? ` · ${reserva.inventario}` : ' · seleção em andamento'}</span>}

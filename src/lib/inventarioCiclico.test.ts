@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MAX_CONTAGENS, coberturaInventario, diasEntre, historicoPorItem, linhasResultado, montarCandidatos, podeExcluirInventario,
+  MAX_CONTAGENS, coberturaInventario, depositoForaDoInventario, diasEntre, historicoPorItem, historicoPorMaterial, linhasResultado, montarCandidatos, podeExcluirInventario,
   proximaContagem, resumirInventario, rotuloDias, type ItemInventario,
 } from './inventarioCiclico';
 import { montarLinhasPlanilhaInventario } from './inventarioCiclicoPlanilha';
@@ -56,6 +56,29 @@ describe('montarCandidatos', () => {
   it('item sem consumo é C', () => {
     const c = montarCandidatos(estoque, [], 'consumo', []);
     expect(c.every((x) => x.classe === 'C')).toBe(true);
+  });
+
+  it('um item por material: soma os depósitos e deixa 0105, 0006 e 0090 de fora (INV-281126-03)', () => {
+    const fita: EstoqueItem[] = [
+      { id: 1, deposito: '0002', material: '1324679', txt_breve_material: 'FITA', umb: 'UN', quantidade: 7, valor_total: 148 },
+      { id: 2, deposito: '1000', material: '1324679', txt_breve_material: 'FITA', umb: 'UN', quantidade: 15, valor_total: 318 },
+      { id: 3, deposito: '0105', material: '1324679', txt_breve_material: 'FITA', umb: 'UN', quantidade: 1, valor_total: 21 },
+      { id: 4, deposito: '0006', material: '1324679', txt_breve_material: 'FITA', umb: 'UN', quantidade: 2, valor_total: 42 },
+      { id: 5, deposito: '0090', material: '1324679', txt_breve_material: 'FITA', umb: 'UN', quantidade: 3, valor_total: 63 },
+    ];
+    const [c, ...resto] = montarCandidatos(fita, [], 'valor', ['0002']);
+    expect(resto).toHaveLength(0);
+    expect(c).toMatchObject({ chave: '1324679', deposito: '0002', depositos: ['0002', '1000'] });
+    // Sem filtro, o depósito de referência é o de maior quantidade.
+    expect(montarCandidatos(fita, [], 'valor', [])[0].deposito).toBe('1000');
+  });
+
+  it('material só em depósito fora do inventário não é candidato', () => {
+    const so0105: EstoqueItem[] = [{ id: 1, deposito: '0105', material: '1', umb: 'UN', quantidade: 5 }];
+    expect(montarCandidatos(so0105, [], 'valor', [])).toHaveLength(0);
+    expect(depositoForaDoInventario('105')).toBe(true);
+    expect(depositoForaDoInventario('0090')).toBe(true);
+    expect(depositoForaDoInventario('1000')).toBe(false);
   });
 });
 
@@ -154,13 +177,23 @@ describe('histórico e cobertura', () => {
     expect(rotuloDias(24)).toBe('há 24 dias');
   });
 
-  it('cobertura = material × depósito da ZL0024 já contado, com filtro de depósito', () => {
-    const h = historicoPorItem(inventarios);
+  it('cobertura = material da ZL0024 já contado, com filtro de depósito', () => {
+    const h = historicoPorMaterial(inventarios);
     const todos = coberturaInventario(estoque, h);
     expect(todos).toMatchObject({ total: 4, inventariados: 1 });
     expect(todos.pct).toBe(25);
     expect(coberturaInventario(estoque, h, ['0001'])).toMatchObject({ total: 2, inventariados: 1, pct: 50 });
     expect(coberturaInventario([], h).pct).toBe(0);
+    // Depósito fora do inventário não entra na base.
+    expect(coberturaInventario([...estoque, { id: 9, deposito: '0105', material: '555' }], h).total).toBe(4);
+  });
+
+  it('histórico por material junta o mesmo material contado em depósitos diferentes', () => {
+    const h = historicoPorMaterial([
+      { data: '2026-09-01', itens: [item({ material: '1324679', deposito: '0002', status: 'divergente', contagens: [contagem(1, 1, true)] })] },
+      { data: '2026-09-10', itens: [item({ material: '1324679', deposito: '1000', status: 'conferido', contagens: [contagem(1, 1, false)] })] },
+    ]);
+    expect(h.get('1324679')).toEqual({ ultimaData: '2026-09-10', vezes: 2, jaDivergiu: true });
   });
 });
 

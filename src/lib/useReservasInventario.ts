@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { chaveItem, type CandidatoInventario } from './inventarioCiclico';
+import { chaveMaterial, type CandidatoInventario } from './inventarioCiclico';
 import { definirReservaInventario, listarReservasInventario, type ReservaInventario } from './inventarioCiclicoApi';
 
+/** A seleção é por material (`CandidatoInventario.chave`): a reserva de qualquer depósito dele vale. */
 export function filtrarSelecaoReservada(selecao: Map<string, CandidatoInventario>, reservas: ReservaInventario[]): Map<string, CandidatoInventario> {
-  const minhas = new Set(reservas.filter(r => r.minha).map(r => chaveItem(r.material, r.deposito)));
+  const minhas = new Set(reservas.filter(r => r.minha).map(r => chaveMaterial(r.material)));
   return new Map([...selecao].filter(([chave]) => minhas.has(chave)));
 }
 
@@ -56,6 +57,6 @@ export function useReservasInventario(marcados: Map<string, CandidatoInventario>
       void definirReservaInventario(sessao, []).catch(() => {});
     };
   }, [atualizar, aplicar, sessao]);
-  const ocupadas = new Map(reservas.filter(r => !r.minha).map(r => [chaveItem(r.material, r.deposito), r]));
+  const ocupadas = new Map(reservas.filter(r => !r.minha).map(r => [chaveMaterial(r.material), r]));
   return { sessao, ocupadas, pronto, ocupado, erro, aplicar, atualizar };
 }
