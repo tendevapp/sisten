@@ -14,8 +14,8 @@
  *                            Requisição no Balcão pendente da retirada.
  */
 
-import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, BadgeCheck, CheckCircle2, Clock, FileDown, Landmark, Loader2, PackageCheck, XCircle } from 'lucide-react';
+import { useCallback, useEffect, useId, useState } from 'react';
+import { AlertTriangle, BadgeCheck, CheckCircle2, Clock, FileCheck2, FileDown, Landmark, Loader2, PackageCheck, XCircle } from 'lucide-react';
 import type { Profile } from '../../types';
 import { useToast } from '../ui/Toast';
 import Modal, { ModalBody, ModalFooter, ModalHeader } from '../ui/Modal';
@@ -28,7 +28,10 @@ import { indexarEstoquePorDeposito } from '../../lib/requisicaoBalcao';
 import { buscarEstoqueBalcao } from '../../lib/requisicaoBalcaoApi';
 import { CHAVE_ABRIR_REQUISICAO_BALCAO } from '../../lib/fichaEpiRequisicao';
 import { APROVACAO_SOL_EXTRA_ROTULO, rotuloStatusSolExtra, type AprovacaoSolExtra } from '../../lib/solicitacaoExtra';
-import { baixarAtivoRetiradaSemSaldo, type SolExtra } from '../../lib/solicitacaoExtraApi';
+import {
+  baixarAtivoRetiradaSemSaldo, baixarRetiradaComDocSap, docsSapSugeridosRetirada, separarDocsSap,
+  type DocSapSugerido, type SolExtra,
+} from '../../lib/solicitacaoExtraApi';
 import {
   carregarItensBaixados, planejarBaixa, requisicaoDaRetirada, restaSoAtivo, type LinhaBaixa,
 } from '../../lib/retiradaSemSaldoBaixa';
@@ -150,7 +153,9 @@ export function ResumoRetirada({ registro: r }: { registro: SolExtra }) {
       {r.status === 'REGULARIZADA' && (
         <section className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm dark:border-emerald-900 dark:bg-emerald-950/30">
           <p className="flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300">
-            <BadgeCheck className="h-4 w-4" /> {rotuloStatusSolExtra(r.status, 'SEM_SALDO')} — {r.baixa_ativo
+            <BadgeCheck className="h-4 w-4" /> {rotuloStatusSolExtra(r.status, 'SEM_SALDO')} — {r.doc_sap
+              ? `baixa direta no SAP, doc. ${r.doc_sap}${r.requisicao_balcao_codigo ? ` (antes: ${r.requisicao_balcao_codigo})` : ''}`
+              : r.baixa_ativo
               ? `baixa de ativo, sem requisição${r.requisicao_balcao_codigo ? ` (demais itens na ${r.requisicao_balcao_codigo})` : ''}`
               : `requisição ${r.requisicao_balcao_codigo}`}
           </p>
@@ -244,6 +249,11 @@ export function BaixaRetiradaModal({
   const [linhas, setLinhas] = useState<LinhaBaixa[]>([]);
   const [abrindo, setAbrindo] = useState(false);
   const [jaSaiu, setJaSaiu] = useState<boolean[] | undefined>(undefined);
+  // Baixa direta no SAP: documento(s) informado(s) e sugestões do MB51.
+  const [modoSap, setModoSap] = useState(false);
+  const [docSap, setDocSap] = useState('');
+  const [sugestoes, setSugestoes] = useState<DocSapSugerido[] | null>(null);
+  const idDocSap = useId();
 
   // Ativo (imobilizado) não entra na requisição: fica fora do plano de baixa.
   const ativos = registro.itens.filter((it, i) => ehItemImobilizado(it.material) && !jaSaiu?.[i]);
@@ -263,6 +273,43 @@ export function BaixaRetiradaModal({
 
   const semSaldo = linhas.filter(l => !l.cobre);
   const aprovada = registro.aprovacao_status === 'APROVADA';
+
+  const abrirModoSap = () => {
+    setModoSap(true);
+    if (sugestoes !== null) return;
+    docsSapSugeridosRetirada(registro.id)
+      .then(setSugestoes)
+      .catch(err => { console.warn('[RSS] Sugestões do MB51 indisponíveis:', err); setSugestoes([]); });
+  };
+
+  const docsDigitados = separarDocsSap(docSap);
+  const alternarDocSugerido = (doc: string) => {
+    const atuais = separarDocsSap(docSap);
+    setDocSap((atuais.includes(doc) ? atuais.filter(d => d !== doc) : [...atuais, doc]).join(', '));
+  };
+
+  const fecharComDocSap = async () => {
+    if (docsDigitados.length === 0) { toast.error('Informe o número do documento SAP.'); return; }
+    const invalido = docsDigitados.find(d => d.length !== 10);
+    if (invalido) { toast.error(`Documento ${invalido} inválido: são 10 dígitos.`); return; }
+    const ok = await confirmar({
+      titulo: 'Fechar com documento SAP',
+      mensagem: `A ${registro.codigo} fica regularizada pela baixa direta no SAP (doc. ${docsDigitados.join(', ')}), sem Requisição no Balcão.`,
+      confirmarLabel: 'Fechar retirada',
+    });
+    if (!ok) return;
+    setAbrindo(true);
+    try {
+      await baixarRetiradaComDocSap(registro.id, docsDigitados.join(', '));
+      toast.success(`${registro.codigo} fechada com o doc. SAP ${docsDigitados.join(', ')}.`);
+      onFeito?.();
+      onClose();
+    } catch (err) {
+      toast.error(`Não foi possível fechar a retirada: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setAbrindo(false);
+    }
+  };
 
   const baixarAtivo = async () => {
     const lista = ativos.map(a => `${a.material} (${formatQtd(a.quantidade)} ${a.unidade})`).join(', ');
@@ -390,6 +437,61 @@ export function BaixaRetiradaModal({
               </p>
             )}
             </>)}
+
+            {modoSap && (
+              <section className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/60 p-3 dark:border-blue-900 dark:bg-blue-950/20">
+                <p className="flex items-center gap-1.5 text-sm font-bold text-blue-900 dark:text-blue-200">
+                  <FileCheck2 className="h-4 w-4 shrink-0" aria-hidden="true" /> Baixa direta no SAP
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  O material já saiu por documento lançado no SAP (ex.: 221 "baixa direta" de depósito de consumo)?
+                  Informe o documento: a retirada fecha sem Requisição no Balcão.
+                </p>
+                <div>
+                  <label htmlFor={idDocSap} className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    Documento(s) SAP — 10 dígitos, separe com vírgula
+                  </label>
+                  <input
+                    id={idDocSap}
+                    value={docSap}
+                    onChange={e => setDocSap(e.target.value)}
+                    inputMode="numeric"
+                    placeholder="4904107765, 4904107766"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                {sugestoes === null ? (
+                  <p className="flex items-center gap-1.5 text-xs text-slate-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Procurando no MB51…</p>
+                ) : sugestoes.length === 0 ? (
+                  <p className="text-xs text-slate-500">Nenhum documento de consumo desses materiais no MB51 importado desde a retirada.</p>
+                ) : (
+                  <div className="space-y-1">
+                    <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Encontrados no MB51 — toque para usar</p>
+                    <ul className="space-y-1">
+                      {sugestoes.map(s => {
+                        const marcado = docsDigitados.includes(s.doc);
+                        return (
+                          <li key={s.doc}>
+                            <button
+                              type="button"
+                              aria-pressed={marcado}
+                              onClick={() => alternarDocSugerido(s.doc)}
+                              className={`w-full rounded-lg border px-3 py-1.5 text-left text-xs transition-colors ${marcado
+                                ? 'border-blue-500 bg-blue-100 text-blue-900 dark:bg-blue-950/50 dark:text-blue-100'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-blue-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'}`}
+                            >
+                              <span className="font-mono font-bold">{s.doc}</span>
+                              <span className="text-slate-500"> · {formatarDataBR(s.data)} · {s.tipo}{s.texto ? ` ${s.texto}` : ''}{s.usuario ? ` · ${s.usuario}` : ''}</span>
+                              <span className="block text-[11px] text-slate-500">Materiais: {s.materiais.join(', ')}</span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </section>
+            )}
           </>
         )}
       </ModalBody>
@@ -398,7 +500,27 @@ export function BaixaRetiradaModal({
         <button type="button" onClick={onClose} disabled={abrindo} className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-60 dark:text-slate-300 dark:hover:bg-slate-800">
           Fechar
         </button>
-        {onLiberarParcial && !soAtivo && (
+        {modoSap ? (
+          <button
+            type="button"
+            onClick={() => void fecharComDocSap()}
+            disabled={abrindo || carregando || docsDigitados.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {abrindo ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileCheck2 className="h-4 w-4" />}
+            Fechar com doc. SAP
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={abrirModoSap}
+            disabled={abrindo || carregando}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:border-blue-400 hover:text-blue-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          >
+            <FileCheck2 className="h-4 w-4" /> Baixa direta no SAP
+          </button>
+        )}
+        {!modoSap && onLiberarParcial && !soAtivo && (
           <button
             type="button"
             onClick={onLiberarParcial}
@@ -408,7 +530,7 @@ export function BaixaRetiradaModal({
             <PackageCheck className="h-4 w-4" /> Liberar itens com saldo
           </button>
         )}
-        {soAtivo ? (
+        {modoSap ? null : soAtivo ? (
           <button
             type="button"
             onClick={() => void baixarAtivo()}

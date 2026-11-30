@@ -362,6 +362,49 @@ export async function baixarAtivoRetiradaSemSaldo(id: string, obs?: string): Pro
   return String(data ?? '');
 }
 
+/** Documento de consumo do MB51 que pode ser a baixa direta da retirada. */
+export interface DocSapSugerido {
+  doc: string;
+  data: string;
+  tipo: string;
+  tipo_texto: string | null;
+  texto: string | null;
+  usuario: string | null;
+  /** Materiais da retirada que o documento baixa. */
+  materiais: string[];
+}
+
+/**
+ * Documentos de consumo (201/221/241/261/281/291) do MB51 com os materiais que
+ * faltam na retirada, a partir da data dela — sugestão para a baixa direta.
+ */
+export async function docsSapSugeridosRetirada(id: string): Promise<DocSapSugerido[]> {
+  const { data, error } = await (supabase.rpc as any)('alm_sol_extra_docs_sap_sugeridos', { p_id: id });
+  if (error) throw new Error(error.message);
+  return (data as DocSapSugerido[] | null) ?? [];
+}
+
+/**
+ * Baixa direta no SAP: o material saiu por documento lançado no SAP (ex.: 221
+ * "BAIXA DIRETA" de depósito de consumo), sem Requisição no Balcão. O banco
+ * aceita um ou mais documentos de 10 dígitos, fecha a RSS com eles e exclui a
+ * RQB pendente. Devolve o código RSS.
+ */
+export async function baixarRetiradaComDocSap(id: string, docSap: string, obs?: string): Promise<string> {
+  const { data, error } = await (supabase.rpc as any)('alm_sol_extra_baixar_doc_sap', {
+    p_id: id,
+    p_doc_sap: docSap,
+    p_obs: obs?.trim() || null,
+  });
+  if (error) throw new Error(error.message);
+  return String(data ?? '');
+}
+
+/** Documentos SAP digitados (separados por vírgula, espaço ou quebra de linha), sem repetição. */
+export function separarDocsSap(texto: string): string[] {
+  return [...new Set(texto.match(/\d+/g) ?? [])];
+}
+
 /**
  * Reescolhe o depósito dos itens da Requisição no Balcão pendente da retirada
  * pelo saldo atual da ZL0024 (ela nasce no 0004, quando ainda não há saldo).

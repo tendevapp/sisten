@@ -140,7 +140,10 @@ export async function gerarRetiradaSemSaldoPdf(r: SolExtra, opcoes: { incluirFot
   w.drawInfoGrid(
     [
       { label: 'Situação', value: rotuloStatusSolExtra(r.status, 'SEM_SALDO') },
-      { label: 'Requisição no balcão', value: r.requisicao_balcao_codigo || '-' },
+      { label: r.doc_sap ? 'Baixa' : 'Requisição no balcão', value: r.doc_sap
+        ? `Direta no SAP, doc. ${r.doc_sap}${r.requisicao_balcao_codigo ? ` (antes: ${r.requisicao_balcao_codigo})` : ''}`
+        : r.baixa_ativo ? `Ativo, sem requisição${r.requisicao_balcao_codigo ? ` (antes: ${r.requisicao_balcao_codigo})` : ''}`
+        : r.requisicao_balcao_codigo || '-' },
       { label: 'Baixada por', value: r.regularizado_por_nome ? `${r.regularizado_por_nome} em ${dataHora(r.regularizado_em)}` : '-' },
     ],
     3,
