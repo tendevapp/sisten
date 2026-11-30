@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   FileDown,
+  Fingerprint,
   History,
   Loader2,
   Minus,
@@ -68,6 +69,10 @@ import {
 import { buscarMateriais, type MaterialResultado } from '../../../lib/materiais';
 import FichaEpiPdfPreview from './FichaEpiPdfPreview';
 import { confirmar } from '../../../lib/confirmar';
+import { canAccessPage } from '../../../lib/pages';
+import AssinaturaDigitalModal from '../../biometria/AssinaturaDigitalModal';
+import CadastroDigitaisModal from '../../biometria/CadastroDigitaisModal';
+import { nomeDedo, situacaoDigitais, type SituacaoDedo } from '../../../lib/biometria/api';
 
 interface Props {
   user: Profile;
@@ -343,6 +348,20 @@ export default function NovaFichaEpi({ user, pessoaInicial, onVerFichas, onAbrir
   const [assinandoDepois, setAssinandoDepois] = useState(false);
   const [gravandoAssinatura, setGravandoAssinatura] = useState(false);
   const [gerandoPdf, setGerandoPdf] = useState(false);
+
+  // Biometria (flags da Gestão de Acessos; nascem só admin — regra 4).
+  const podeAssinarDigital = canAccessPage(user, 'bio_assinar');
+  const podeCadastrarDigital = canAccessPage(user, 'bio_cadastrar');
+  const [digitais, setDigitais] = useState<SituacaoDedo[] | null>(null);
+  const [cadastrandoDigitais, setCadastrandoDigitais] = useState(false);
+  const [assinandoDigital, setAssinandoDigital] = useState<{ id: string; codigo: string } | null>(null);
+  const pessoaIdDigitais = pessoa?.id;
+  const recarregarDigitais = () => {
+    if (!pessoaIdDigitais || !(podeAssinarDigital || podeCadastrarDigital)) { setDigitais(null); return; }
+    situacaoDigitais(pessoaIdDigitais).then(setDigitais).catch(() => setDigitais(null));
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(recarregarDigitais, [pessoaIdDigitais, podeAssinarDigital, podeCadastrarDigital]);
   const [previewPdf, setPreviewPdf] = useState<SsmaFichaEpi[] | null>(null);
   // Saída de estoque gerada pela ficha (pendente de confirmação no almoxarifado).
   const [requisicao, setRequisicao] = useState<EstadoRequisicao | null>(null);
@@ -608,7 +627,27 @@ export default function NovaFichaEpi({ user, pessoaInicial, onVerFichas, onAbrir
     }
   };
 
-  const salvar = async (assinatura: string | null) => {
+  /**
+   * Salva a ficha PENDENTE e já pede a digital: a assinatura biométrica é
+   * conferida no servidor e fecha a ficha. Se a digital não for colhida, a
+   * ficha fica pendente como no "assinar depois".
+   */
+  const iniciarAssinaturaDigital = () => {
+    setTentouAssinar(true);
+    const erro = validar();
+    if (erro) {
+      toast.error(erro);
+      document.querySelector('[data-devolucao-pendente="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      toast.warning('Sem rede: a digital é conferida no servidor. Salve sem assinatura e colete a digital quando a conexão voltar.');
+      return;
+    }
+    void salvar(null, { paraDigital: true });
+  };
+
+  const salvar = async (assinatura: string | null, opcoes: { paraDigital?: boolean } = {}) => {
     if (!pessoa || !funcaoSelecionada) return;
     setSalvando(true);
     try {
@@ -629,7 +668,8 @@ export default function NovaFichaEpi({ user, pessoaInicial, onVerFichas, onAbrir
         observacoes: observacoes.trim() || null,
       }, itensPayload);
       setSalva({ ...resultado, pendente: assinatura === null });
-      if (assinatura === null) toast.warning(`Ficha ${resultado.codigo} salva PENDENTE DE ASSINATURA — colete a assinatura do colaborador depois.`);
+      if (opcoes.paraDigital) setAssinandoDigital({ id: resultado.id, codigo: resultado.codigo });
+      else if (assinatura === null) toast.warning(`Ficha ${resultado.codigo} salva PENDENTE DE ASSINATURA — colete a assinatura do colaborador depois.`);
       else toast.success(`Ficha ${resultado.codigo} salva com a assinatura do colaborador.`);
       const entrada: EntradaRequisicaoDaFicha = {
         fichaId: resultado.id,
@@ -662,6 +702,34 @@ export default function NovaFichaEpi({ user, pessoaInicial, onVerFichas, onAbrir
     }
   };
 
+  const modaisBiometria = (
+    <>
+      {assinandoDigital && pessoa && (
+        <AssinaturaDigitalModal
+          pessoa={{ id: pessoa.id, nome: pessoa.nome, registro: pessoa.registro }}
+          fichas={[assinandoDigital]}
+          podeCadastrar={podeCadastrarDigital}
+          onClose={() => setAssinandoDigital(null)}
+          onAssinadas={(r) => {
+            const ok = r.fichas.find(f => f.ficha_id === assinandoDigital.id)?.ok;
+            if (ok) {
+              setSalva(s => (s && s.id === assinandoDigital.id ? { ...s, pendente: false } : s));
+              toast.success(`Ficha ${assinandoDigital.codigo} assinada por digital e selada.`);
+            }
+            recarregarDigitais();
+          }}
+        />
+      )}
+      {cadastrandoDigitais && pessoa && (
+        <CadastroDigitaisModal
+          pessoa={{ id: pessoa.id, nome: pessoa.nome, registro: pessoa.registro }}
+          onClose={() => { setCadastrandoDigitais(false); recarregarDigitais(); }}
+          onCadastrado={recarregarDigitais}
+        />
+      )}
+    </>
+  );
+
   if (erroBase) {
     return (
       <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
@@ -687,9 +755,16 @@ export default function NovaFichaEpi({ user, pessoaInicial, onVerFichas, onAbrir
           <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-left text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
             <p className="font-bold"><AlertTriangle className="mr-1 inline h-3.5 w-3.5" /> Ficha PENDENTE DE ASSINATURA</p>
             <p className="mt-0.5">O EPI foi lançado, mas {pessoa.nome} ainda não assinou o termo. Ela continua pendente em “Fichas emitidas” até a assinatura ser coletada.</p>
-            <button type="button" onClick={() => setAssinandoDepois(true)} className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-amber-400 px-2 py-1 font-bold hover:bg-amber-100 dark:border-amber-700 dark:hover:bg-amber-900/40">
-              <PenTool className="h-3.5 w-3.5" /> Coletar assinatura agora
-            </button>
+            <span className="mt-1.5 flex flex-wrap gap-2">
+              <button type="button" onClick={() => setAssinandoDepois(true)} className="inline-flex items-center gap-1 rounded-md border border-amber-400 px-2 py-1 font-bold hover:bg-amber-100 dark:border-amber-700 dark:hover:bg-amber-900/40">
+                <PenTool className="h-3.5 w-3.5" /> Coletar assinatura agora
+              </button>
+              {podeAssinarDigital && (
+                <button type="button" onClick={() => setAssinandoDigital({ id: salva.id, codigo: salva.codigo })} className="inline-flex items-center gap-1 rounded-md border border-amber-400 px-2 py-1 font-bold hover:bg-amber-100 dark:border-amber-700 dark:hover:bg-amber-900/40">
+                  <Fingerprint className="h-3.5 w-3.5" /> Assinar com digital
+                </button>
+              )}
+            </span>
           </div>
         )}
         <RequisicaoGerada
@@ -719,6 +794,7 @@ export default function NovaFichaEpi({ user, pessoaInicial, onVerFichas, onAbrir
           title={`Assinatura de ${pessoa.nome}`}
           subtitle="Declaro que recebi os EPIs relacionados, nos termos do FRM.SEG-0008"
         />
+        {modaisBiometria}
       </section>
     );
   }
@@ -780,6 +856,17 @@ export default function NovaFichaEpi({ user, pessoaInicial, onVerFichas, onAbrir
                       ? `${fichasAnteriores.filter(f => f.status === 'ATIVA').length} ficha(s) anterior(es) · última em ${formatarDataBR(ultimaFicha?.data_entrega)}`
                       : 'Primeira ficha deste colaborador'}
                   </p>
+                  {(podeAssinarDigital || podeCadastrarDigital) && (
+                    <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                      <Fingerprint className="h-3.5 w-3.5" />
+                      {digitais === null ? 'Digitais: …' : digitais.length ? `Digitais: ${digitais.map(d => nomeDedo(d.dedo)).join(', ')}` : 'Sem digital cadastrada'}
+                      {podeCadastrarDigital && (
+                        <button type="button" onClick={() => setCadastrandoDigitais(true)} className="font-bold text-emerald-700 hover:underline dark:text-emerald-400">
+                          {digitais?.length ? 'Gerenciar digitais' : 'Cadastrar digitais'}
+                        </button>
+                      )}
+                    </p>
+                  )}
                 </div>
               </div>
               <button type="button" onClick={trocarPessoa} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold text-slate-500 hover:bg-slate-200 hover:text-slate-800 dark:hover:bg-slate-700">
@@ -1022,6 +1109,11 @@ export default function NovaFichaEpi({ user, pessoaInicial, onVerFichas, onAbrir
               <button type="button" disabled={salvando || !incluidas.length} onClick={iniciarAssinatura} className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60">
                 {salvando ? <Loader2 className="h-4 w-4 animate-spin" /> : <PenTool className="h-4 w-4" />} Coletar assinatura e salvar
               </button>
+              {podeAssinarDigital && (
+                <button type="button" disabled={salvando || !incluidas.length} onClick={iniciarAssinaturaDigital} className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-600 px-4 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60 dark:border-emerald-500 dark:text-emerald-300 dark:hover:bg-emerald-950/40">
+                  <Fingerprint className="h-4 w-4" /> Salvar e assinar com digital
+                </button>
+              )}
               <button type="button" disabled={salvando || !incluidas.length} onClick={fecharSemAssinatura} className="inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400 px-4 py-2 text-xs font-bold text-amber-800 hover:bg-amber-50 disabled:opacity-60 dark:border-amber-700 dark:text-amber-300 dark:hover:bg-amber-950/40">
                 Salvar sem assinatura (assinar depois)
               </button>
@@ -1040,6 +1132,7 @@ export default function NovaFichaEpi({ user, pessoaInicial, onVerFichas, onAbrir
         title={`Assinatura de ${pessoa?.nome ?? 'colaborador'}`}
         subtitle="Declaro que recebi os EPIs relacionados, nos termos do FRM.SEG-0008"
       />
+      {modaisBiometria}
     </div>
   );
 }

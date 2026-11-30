@@ -99,6 +99,7 @@ const SsmaFichaEpiView = lazy(() => import('./views/ssma/SsmaFichaEpiView'));
 const SsmaHub = lazy(() => import('./views/ssma/SsmaHub'));
 const SsmaRidView = lazy(() => import('./views/ssma/SsmaRidView'));
 const SsmaRidRelatorio = lazy(() => import('./views/ssma/SsmaRidRelatorio'));
+const SsmaBiometriaLab = lazy(() => import('./views/ssma/SsmaBiometriaLab'));
 const PlanejamentoFormulariosHub = lazy(() => import('./views/planejamento/PlanejamentoFormulariosHub'));
 const AquiTenMelhoriaView = lazy(() => import('./views/planejamento/AquiTenMelhoriaView'));
 const FreteEstimator = lazy(() => import('./views/FreteEstimator'));
@@ -995,6 +996,12 @@ export default function App() {
       case '/formularios/ssma/isp':
         if (canAccessForm(user, 'form_ssma_isp')) {
           return <SsmaHub user={user} onNavigate={handleNavigate} modo="formularios" initialTab="isp" />;
+        }
+        return <Dashboard user={user} onNavigate={handleNavigate} />;
+
+      case '/formularios/ssma-biometria/laboratorio':
+        if (canAccessPage(user, 'ssma_biometria')) {
+          return <SsmaBiometriaLab user={user} onNavigate={handleNavigate} />;
         }
         return <Dashboard user={user} onNavigate={handleNavigate} />;
 

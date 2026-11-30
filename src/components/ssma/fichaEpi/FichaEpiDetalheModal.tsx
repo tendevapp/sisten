@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Ban, FileDown, Loader2, PenTool, X } from 'lucide-react';
+import { Ban, FileDown, Fingerprint, Loader2, PenTool, ShieldCheck, X } from 'lucide-react';
 import { useToast } from '../../ui/Toast';
 import type { Profile } from '../../../types';
 import FichaEpiDocumento from './FichaEpiDocumento';
@@ -27,6 +27,9 @@ import FichaEpiColaboradorResumo from './FichaEpiColaboradorResumo';
 import SignaturePadModal from '../../portaria/SignaturePadModal';
 import FichaEpiPdfPreview from './FichaEpiPdfPreview';
 import { confirmar } from '../../../lib/confirmar';
+import { canAccessPage } from '../../../lib/pages';
+import AssinaturaDigitalModal from '../../biometria/AssinaturaDigitalModal';
+import { baixarComprovanteBiometria } from '../../../lib/biometria/api';
 
 interface Props {
   user: Profile;
@@ -51,6 +54,11 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
   const [processando, setProcessando] = useState(false);
   // 'uma' = só a ficha aberta; 'todas' = todas as pendentes do colaborador com a mesma assinatura.
   const [assinando, setAssinando] = useState<false | 'uma' | 'todas'>(false);
+  // Mesmo recorte, assinando com a digital do colaborador.
+  const [assinandoDigital, setAssinandoDigital] = useState<false | 'uma' | 'todas'>(false);
+  const [baixandoComprovante, setBaixandoComprovante] = useState(false);
+  const podeAssinarDigital = canAccessPage(user, 'bio_assinar');
+  const podeCadastrarDigital = canAccessPage(user, 'bio_cadastrar');
 
   const [cadastro, setCadastro] = useState<CadastroRhColaborador | null>(null);
 
@@ -142,6 +150,19 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
     }
   };
 
+  const baixarComprovante = async (fichaIdComprovante: string) => {
+    setBaixandoComprovante(true);
+    try {
+      const { confere } = await baixarComprovanteBiometria(fichaIdComprovante);
+      if (confere) toast.success('Comprovante baixado — selo íntegro e igual ao registrado.');
+      else toast.error('Comprovante baixado, mas NÃO confere com o registro. Avise o administrador.');
+    } catch (erro) {
+      toast.error(erro instanceof Error ? erro.message : 'Falha ao baixar o comprovante.');
+    } finally {
+      setBaixandoComprovante(false);
+    }
+  };
+
   const confirmarCancelamento = async () => {
     if (!fichaAberta || !cancelando?.trim()) {
       toast.error('Informe o motivo do cancelamento.');
@@ -205,6 +226,16 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
                       <PenTool className="h-4 w-4" /> Assinar todas ({pendentesDoColaborador.length}) de uma vez
                     </button>
                   )}
+                  {podeAssinarDigital && pendenteAssinatura && (
+                    <button type="button" onClick={() => setAssinandoDigital('uma')} className={`${botao} bg-emerald-600 text-white hover:bg-emerald-700`}>
+                      <Fingerprint className="h-4 w-4" /> Digital: só esta
+                    </button>
+                  )}
+                  {podeAssinarDigital && pendentesDoColaborador.length > 0 && (pendentesDoColaborador.length > 1 || !pendenteAssinatura) && (
+                    <button type="button" onClick={() => setAssinandoDigital('todas')} className={`${botao} border border-emerald-600 bg-white text-emerald-800 hover:bg-emerald-50 dark:bg-transparent dark:text-emerald-300`}>
+                      <Fingerprint className="h-4 w-4" /> Digital: todas ({pendentesDoColaborador.length})
+                    </button>
+                  )}
                 </span>
               </div>
             )}
@@ -225,6 +256,11 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
                 </label>
               </div>
               <div className="flex flex-wrap gap-2">
+                {fichaAberta?.assinatura_tipo === 'biometria' && !fichaAberta.assinatura_pendente && (
+                  <button type="button" disabled={baixandoComprovante} onClick={() => void baixarComprovante(fichaAberta.id)} className={`${botao} border border-emerald-600 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-500 dark:text-emerald-300 dark:hover:bg-emerald-950/40`}>
+                    {baixandoComprovante ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />} Comprovante da digital (PDF selado)
+                  </button>
+                )}
                 {podeCancelar && (
                   <button type="button" onClick={() => setCancelando('')} className={`${botao} border border-red-200 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40`}>
                     <Ban className="h-4 w-4" /> Cancelar ficha
@@ -259,6 +295,16 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
 
         {previewPdf && (
           <FichaEpiPdfPreview fichas={previewPdf} mostrarAssinaturaInicial={mostrarAssinatura} onClose={() => setPreviewPdf(null)} />
+        )}
+
+        {assinandoDigital && (fichaAberta ?? fichas[0]) && (
+          <AssinaturaDigitalModal
+            pessoa={{ id: pessoaId, nome: (fichaAberta ?? fichas[0]).nome, registro: (fichaAberta ?? fichas[0]).registro }}
+            fichas={(assinandoDigital === 'todas' ? pendentesDoColaborador : fichaAberta ? [fichaAberta] : []).map(f => ({ id: f.id, codigo: f.codigo }))}
+            podeCadastrar={podeCadastrarDigital}
+            onClose={() => { setAssinandoDigital(false); void carregar(); onAlterada(); }}
+            onAssinadas={() => { void carregar(); onAlterada(); }}
+          />
         )}
 
         <SignaturePadModal

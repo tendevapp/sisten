@@ -70,6 +70,9 @@ export const ROTULO_ASSINATURA_FICHA_FISICA = 'Ass. Ficha Física';
 /** Entrega lançada sem a assinatura do colaborador — sai no lugar da imagem até ele assinar. */
 export const ROTULO_ASSINATURA_PENDENTE = 'ASSINATURA PENDENTE';
 
+/** Ficha assinada com a digital: não há imagem (digital é dado sensível); o comprovante selado fica no SISTEN. */
+export const ROTULO_ASSINATURA_BIOMETRIA = 'ASSINADO POR DIGITAL';
+
 export type MotivoMed = 1 | 2 | 3 | 4;
 
 export const MOTIVOS_MED: Record<MotivoMed, string> = {

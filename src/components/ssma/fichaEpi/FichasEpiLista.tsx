@@ -40,7 +40,7 @@ function Situacao({ ficha }: { ficha: SsmaFichaEpi }) {
   }
   return (
     <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
-      Assinada{devolvidos ? ` · ${devolvidos} devolv.` : ''}
+      {ficha.assinatura_tipo === 'biometria' ? 'Assinada por digital' : 'Assinada'}{devolvidos ? ` · ${devolvidos} devolv.` : ''}
     </span>
   );
 }

@@ -16,8 +16,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Users, Plus, Search, Edit2, RefreshCw, ArrowLeft, Loader2, Filter,
-  CheckCircle2, XCircle, Clock, Download,
+  CheckCircle2, XCircle, Clock, Download, Fingerprint,
 } from 'lucide-react';
+import CadastroDigitaisModal from '../../components/biometria/CadastroDigitaisModal';
+import { canAccessPage } from '../../lib/pages';
 import ExportarColaboradoresModal from '../../components/rh/ExportarColaboradoresModal';
 import { separarPorVinculo } from '../../lib/rhColaboradoresExport';
 import type { Profile, RhPessoa } from '../../types';
@@ -67,6 +69,9 @@ export default function RhColaboradores({ user, onNavigate }: Props) {
   const [form, setForm] = useState(FORM_VAZIO);
   const [salvando, setSalvando] = useState(false);
   const [exportando, setExportando] = useState(false);
+  // Cadastro de digitais (assinatura biométrica da Ficha de EPI) — flag bio_cadastrar.
+  const podeCadastrarDigitais = canAccessPage(user, 'bio_cadastrar');
+  const [digitaisDe, setDigitaisDe] = useState<RhPessoa | null>(null);
 
   const carregar = async () => {
     setCarregando(true);
@@ -433,6 +438,17 @@ export default function RhColaboradores({ user, onNavigate }: Props) {
                     >
                       {p.ativo ? <CheckCircle2 className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}
                     </button>
+                    {podeCadastrarDigitais && p.ativo && (
+                      <button
+                        type="button"
+                        aria-label={`Digitais de ${p.nome}`}
+                        title="Digitais (assinatura biométrica)"
+                        onClick={() => setDigitaisDe(p)}
+                        className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-emerald-50 hover:text-emerald-600 dark:hover:bg-emerald-950/40 cursor-pointer"
+                      >
+                        <Fingerprint className="h-4 w-4" />
+                      </button>
+                    )}
                     <button aria-label="Editar cadastro"
                       type="button"
                       onClick={() => abrirEdicao(p)}
@@ -609,6 +625,13 @@ export default function RhColaboradores({ user, onNavigate }: Props) {
           filtros={resumoFiltros}
           geradoPor={user.name}
           onClose={() => setExportando(false)}
+        />
+      )}
+
+      {digitaisDe && (
+        <CadastroDigitaisModal
+          pessoa={{ id: digitaisDe.id, nome: digitaisDe.nome, registro: digitaisDe.registro }}
+          onClose={() => setDigitaisDe(null)}
         />
       )}
     </div>

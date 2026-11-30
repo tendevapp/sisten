@@ -858,6 +858,30 @@ export const FEATURE_FLAGS: PageDef[] = [
     label: 'RID: Relatório de indicadores (abertos × fechados por setor e período)',
     defaultRoles: ['admin'],
   },
+  // Biometria (assinatura por digital — Fase 0: Laboratório). Lida com dado
+  // sensível (LGPD), então nasce só admin (regra 4). A Edge Function
+  // `biometria` confere a mesma chave em core_perfis.page_access.
+  {
+    id: 'ssma_biometria',
+    group: 'SUBPERMISSÕES DE FORMULÁRIOS',
+    label: 'SSMA: Biometria — laboratório do leitor de digital (piloto da assinatura por digital)',
+    defaultRoles: ['admin'],
+  },
+  // Assinatura por digital na Ficha de EPI e cadastro das digitais (Ficha de
+  // EPI e RH › Colaboradores). Dado sensível: nasce só admin (regra 4); a
+  // Edge Function `biometria` confere as mesmas chaves.
+  {
+    id: 'bio_assinar',
+    group: 'SUBPERMISSÕES DE FORMULÁRIOS',
+    label: 'Ficha de EPI: assinar com a digital do colaborador (leitor biométrico)',
+    defaultRoles: ['admin'],
+  },
+  {
+    id: 'bio_cadastrar',
+    group: 'SUBPERMISSÕES DE FORMULÁRIOS',
+    label: 'Biometria: cadastrar digitais de colaboradores (Ficha de EPI e RH)',
+    defaultRoles: ['admin'],
+  },
 ];
 
 export interface FormularioSubpermissaoDef {

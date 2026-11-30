@@ -13,6 +13,7 @@ import {
   MOTIVOS_MED,
   ROTULO_ASSINATURA_FICHA_FISICA,
   ROTULO_ASSINATURA_PENDENTE,
+  ROTULO_ASSINATURA_BIOMETRIA,
   TERMO_FICHA_EPI,
   formatarDataBR,
   linhasGradeFichaEpi,
@@ -57,6 +58,7 @@ export default function FichaEpiDocumento({ fichas, mostrarAssinatura, onRegistr
   // Ficha em papel convertida: não há imagem, o rótulo diz onde está a assinatura (não é dado sensível).
   const fichaFisica = new Map(fichas.map(f => [f.id, f.origem === 'HISTORICO_PAPEL']));
   const fichaPendente = new Map(fichas.map(f => [f.id, !!f.assinatura_pendente]));
+  const fichaBiometria = new Map(fichas.map(f => [f.id, !f.assinatura_pendente && f.assinatura_tipo === 'biometria']));
   const primeiro = (campo: 'data_admissao' | 'data_demissao') => recentes.find(f => f[campo])?.[campo] ?? null;
   const vazias = Math.max(0, LINHAS_MINIMAS - linhas.length);
 
@@ -110,9 +112,14 @@ export default function FichaEpiDocumento({ fichas, mostrarAssinatura, onRegistr
                 ? <span className="pb-1 text-[11px] font-semibold text-slate-600">{ROTULO_ASSINATURA_FICHA_FISICA}</span>
                 : fichaPendente.get(atual.id)
                   ? <span className="pb-1 text-[11px] font-extrabold text-amber-700">{ROTULO_ASSINATURA_PENDENTE}</span>
-                  : mostrarAssinatura && <Assinatura src={assinaturaPorFicha.get(atual.id) ?? undefined} className="max-h-12" />}
+                  : fichaBiometria.get(atual.id)
+                    ? <span className="pb-1 text-[11px] font-extrabold text-emerald-700">{ROTULO_ASSINATURA_BIOMETRIA}</span>
+                    : mostrarAssinatura && <Assinatura src={assinaturaPorFicha.get(atual.id) ?? undefined} className="max-h-12" />}
             </div>
             <div className="border-t border-black pt-0.5 text-[12px]">Assinatura do Funcionário</div>
+            {fichaBiometria.get(atual.id) && atual.assinado_em && (
+              <div className="text-[10px] text-slate-500">Digital conferida em {formatarDataBR(atual.assinado_em.slice(0, 10))} · comprovante selado no SISTEN</div>
+            )}
             {mostrarAssinatura && assinaturaPorFicha.get(atual.id) && atual.assinado_em && (
               <div className="text-[10px] text-slate-500">Assinado digitalmente em {formatarDataBR(atual.assinado_em.slice(0, 10))}</div>
             )}
@@ -148,7 +155,9 @@ export default function FichaEpiDocumento({ fichas, mostrarAssinatura, onRegistr
                     ? <span className="text-[10px] font-semibold text-slate-600">{ROTULO_ASSINATURA_FICHA_FISICA}</span>
                     : fichaPendente.get(linha.fichaId)
                       ? <span className="text-[10px] font-extrabold text-amber-700">{ROTULO_ASSINATURA_PENDENTE}</span>
-                      : mostrarAssinatura && <Assinatura src={assinaturaPorFicha.get(linha.fichaId) ?? undefined} className="max-h-8" />}
+                      : fichaBiometria.get(linha.fichaId)
+                        ? <span className="text-[10px] font-extrabold text-emerald-700">{ROTULO_ASSINATURA_BIOMETRIA}</span>
+                        : mostrarAssinatura && <Assinatura src={assinaturaPorFicha.get(linha.fichaId) ?? undefined} className="max-h-8" />}
                 </td>
                 <td className={borda} title={MOTIVOS_MED[linha.motivo]}>{linha.motivo}</td>
                 <td className={borda}>{formatarDataBR(linha.dataDevolucao)}</td>

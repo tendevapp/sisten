@@ -151,6 +151,12 @@ export default defineConfig(() => {
             '**/AdminPanel-*.js',
             '**/pdf-*.js',
             '**/xlsx.min-*.js',
+            // Biometria: só os PCs com leitor de digital usam. O motor NBIS
+            // (WASM embutido, ~170 KB), a tela do laboratório e os scripts do
+            // fabricante do leitor (public/vendor/digitalpersona).
+            '**/motor-*.js',
+            '**/SsmaBiometriaLab-*.js',
+            'vendor/digitalpersona/**',
           ],
           // O padrão (2 MiB) derruba o build inteiro quando o chunk principal
           // passa dele — e a Vercel segue servindo o deploy anterior sem avisar

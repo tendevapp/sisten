@@ -21,6 +21,7 @@ import {
   BookOpen,
   BriefcaseBusiness,
   HardHat,
+  Fingerprint,
 } from 'lucide-react';
 import TourSpotlight from '../../components/help/TourSpotlight';
 import { usePageTour } from '../../components/help/TourRegistryContext';
@@ -30,7 +31,7 @@ import { obterMetricasRid } from '../../lib/ssmaApi';
 import SsmaMetricsBar from '../../components/ssma/SsmaMetricsBar';
 import SsmaRidView from './SsmaRidView';
 import SsmaAlcoolemiaView from './SsmaAlcoolemiaView';
-import { canAccessForm } from '../../lib/pages';
+import { canAccessForm, canAccessPage } from '../../lib/pages';
 import SsmaBookEpisView from './SsmaBookEpisView';
 import SsmaEpiPorFuncaoView from './SsmaEpiPorFuncaoView';
 import SsmaFichaEpiView from './SsmaFichaEpiView';
@@ -331,6 +332,40 @@ export default function SsmaHub({ user, onNavigate, initialTab = 'visao_geral', 
               <h3 className="mt-3 text-sm font-bold text-slate-900 dark:text-slate-50">EPI por função</h3>
               <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                 Matriz editável de requisitos por função, vinculada às variantes do Book para a futura ficha de EPI.
+              </p>
+            </button>
+          </div>
+        </section>
+      )}
+
+      {canAccessPage(user, 'ssma_biometria') && (
+        <section className="space-y-4">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              <Fingerprint className="h-4 w-4" />
+            </span>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">Biometria</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Piloto da assinatura por digital na Ficha de EPI.
+              </p>
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <button
+              type="button"
+              onClick={() => onNavigate('/formularios/ssma-biometria/laboratorio')}
+              className="group flex flex-col items-start rounded-2xl border border-slate-200 bg-white p-4 text-left transition-all hover:-translate-y-0.5 hover:border-emerald-400/60 hover:shadow-lg hover:shadow-slate-900/5 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-emerald-400/40 cursor-pointer"
+            >
+              <div className="flex w-full items-start justify-between">
+                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
+                  <Fingerprint className="h-4.5 w-4.5" />
+                </span>
+                <ArrowRight className="mt-1.5 h-4 w-4 text-slate-300 transition-transform group-hover:translate-x-1 group-hover:text-emerald-500" />
+              </div>
+              <h3 className="mt-3 text-sm font-bold text-slate-900 dark:text-slate-50">Laboratório biométrico</h3>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                Conecta o leitor U.are.U, cadastra participantes por código e mede acertos e erros do reconhecimento. Nada é gravado.
               </p>
             </button>
           </div>
