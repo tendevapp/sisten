@@ -55,3 +55,149 @@ export function mesclarRequisicoes<T extends { id: string; data: string; created
     ? (b.created_at || '').localeCompare(a.created_at || '')
     : b.data.localeCompare(a.data)));
 }
+
+export interface ExportacaoBalcaoBuscavel {
+  id: string;
+  arquivo: string;
+  exportado_por_nome: string | null;
+  codigos: string[];
+  created_at: string;
+}
+
+export interface RequisicaoBalcaoResumoBusca {
+  codigo: string;
+  exportacao_id: string | null;
+  colaborador_nome?: string | null;
+  colaborador_registro?: string | null;
+  aplicacao?: string | null;
+  aplicacao_pep?: string | null;
+  doc_sap?: string | null;
+  itens?: { material?: string | null; descricao?: string | null; doc_sap?: string | null }[];
+}
+
+export interface ExportacaoBalcaoEncontrada<T extends ExportacaoBalcaoBuscavel> {
+  lote: T;
+  /** Codigos RQB do lote que bateram diretamente com a busca (por codigo ou dados da requisicao). */
+  codigosEncontrados: string[];
+}
+
+function normalizarTextoBusca(texto: string): string {
+  return texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+function formatarDataBrDeIso(iso: string): string {
+  if (!iso || iso.length < 10) return '';
+  const [ano, mes, dia] = iso.slice(0, 10).split('-');
+  return `${dia}/${mes}/${ano}`;
+}
+
+function textoDaRequisicao(r: RequisicaoBalcaoResumoBusca): string {
+  const partes: string[] = [
+    r.codigo,
+    r.colaborador_nome ?? '',
+    r.colaborador_registro ?? '',
+    r.aplicacao ?? '',
+    r.aplicacao_pep ?? '',
+    r.doc_sap ?? '',
+  ];
+  for (const it of r.itens ?? []) {
+    if (it.material) partes.push(it.material);
+    if (it.descricao) partes.push(it.descricao);
+    if (it.doc_sap) partes.push(it.doc_sap);
+  }
+  return normalizarTextoBusca(partes.join(' '));
+}
+
+function casaToken(texto: string, textoSemHifen: string, token: string, tokenSemHifen: string): boolean {
+  return texto.includes(token) || (tokenSemHifen.length >= 3 && textoSemHifen.includes(tokenSemHifen));
+}
+
+/**
+ * Filtra os lotes do Historico de Exportacoes por codigo RQB (com ou sem hifen),
+ * arquivo, responsavel pela exportacao, data (DD/MM/AAAA) ou dados das requisicoes
+ * vinculadas em memoria (colaborador, material, aplicacao, doc. SAP).
+ */
+export function filtrarExportacoesBalcao<T extends ExportacaoBalcaoBuscavel>(
+  exportacoes: T[],
+  busca: string,
+  requisicoes: RequisicaoBalcaoResumoBusca[] = [],
+): ExportacaoBalcaoEncontrada<T>[] {
+  const limpa = normalizarTextoBusca(busca).trim();
+  if (!limpa) {
+    return exportacoes.map((lote) => ({ lote, codigosEncontrados: [] }));
+  }
+
+  const tokens = limpa.split(/\s+/).filter(Boolean);
+  const tokensSemHifen = tokens.map((t) => t.replace(/-/g, ''));
+
+  const reqPorCodigo = new Map<string, { req: RequisicaoBalcaoResumoBusca; texto: string; textoSemHifen: string }>();
+  for (const r of requisicoes) {
+    const texto = textoDaRequisicao(r);
+    reqPorCodigo.set(r.codigo.toUpperCase(), {
+      req: r,
+      texto,
+      textoSemHifen: texto.replace(/-/g, ''),
+    });
+  }
+
+  const resultados: ExportacaoBalcaoEncontrada<T>[] = [];
+
+  for (const lote of exportacoes) {
+    const dataLocal = dataLocalDeTimestamp(lote.created_at);
+    const cabecalho = normalizarTextoBusca([
+      lote.arquivo,
+      lote.exportado_por_nome ?? '',
+      dataLocal,
+      formatarDataBrDeIso(dataLocal),
+    ].join(' '));
+    const cabecalhoSemHifen = cabecalho.replace(/-/g, '');
+
+    const codigosEncontrados: string[] = [];
+    const textosCodigos: string[] = [];
+
+    for (const codigo of lote.codigos) {
+      const codNorm = normalizarTextoBusca(codigo);
+      const codSemHifen = codNorm.replace(/-/g, '');
+      const reqInfo = reqPorCodigo.get(codigo.toUpperCase());
+      const textoItem = reqInfo ? `${codNorm} ${reqInfo.texto}` : codNorm;
+      const textoItemSemHifen = reqInfo ? `${codSemHifen} ${reqInfo.textoSemHifen}` : codSemHifen;
+      textosCodigos.push(textoItem);
+
+      const bateTodosNoItem = tokens.every((tok, idx) =>
+        casaToken(textoItem, textoItemSemHifen, tok, tokensSemHifen[idx]),
+      );
+      if (bateTodosNoItem) {
+        codigosEncontrados.push(codigo);
+      }
+    }
+
+    if (codigosEncontrados.length > 0) {
+      resultados.push({ lote, codigosEncontrados });
+      continue;
+    }
+
+    const textoLote = `${cabecalho} ${textosCodigos.join(' ')}`;
+    const textoLoteSemHifen = `${cabecalhoSemHifen} ${textosCodigos.join(' ').replace(/-/g, '')}`;
+    const bateNoLote = tokens.every((tok, idx) =>
+      casaToken(textoLote, textoLoteSemHifen, tok, tokensSemHifen[idx]),
+    );
+
+    if (bateNoLote) {
+      // Destaca codigos individuais que batem com algum token especifico (ex.: busca "celso rqb-271126-16").
+      const codigosParciais = lote.codigos.filter((codigo) => {
+        const codNorm = normalizarTextoBusca(codigo);
+        const codSemHifen = codNorm.replace(/-/g, '');
+        return tokens.some((tok, idx) =>
+          !casaToken(cabecalho, cabecalhoSemHifen, tok, tokensSemHifen[idx])
+          && casaToken(codNorm, codSemHifen, tok, tokensSemHifen[idx]),
+        );
+      });
+      resultados.push({ lote, codigosEncontrados: codigosParciais });
+    }
+  }
+
+  return resultados;
+}

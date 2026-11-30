@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { buscaNoHistorico, faixaForaDaLista, lotesNoPeriodo, mesclarRequisicoes } from './requisicaoBalcaoHistorico';
+import {
+  buscaNoHistorico, faixaForaDaLista, filtrarExportacoesBalcao, lotesNoPeriodo, mesclarRequisicoes,
+} from './requisicaoBalcaoHistorico';
 
 describe('buscaNoHistorico', () => {
   it('código RQB, com ou sem hífen, completo ou pelo começo', () => {
@@ -62,5 +64,75 @@ describe('mesclarRequisicoes', () => {
     expect(r.map((x) => x.id)).toEqual(['1', '2', '3']);
     expect(r[1].doc_sap).toBe('4904119999');
     expect(mesclarRequisicoes(lista, [])).toBe(lista);
+  });
+});
+
+describe('filtrarExportacoesBalcao', () => {
+  const lotes = [
+    {
+      id: 'l1',
+      arquivo: 'requisicao_balcao_20261128_0740.xlsx',
+      exportado_por_nome: 'CELSO FERNANDO HENRIQUE SILVA',
+      codigos: ['RQB-271126-16', 'RQB-271126-17', 'RQB-271126-45'],
+      created_at: '2026-11-28T10:40:00Z',
+    },
+    {
+      id: 'l2',
+      arquivo: 'requisicao_balcao_20261127_1527.xlsx',
+      exportado_por_nome: 'AYRON CLEBER ANGELINO MEDINA',
+      codigos: ['RQB-061126-06', 'RQB-271126-07'],
+      created_at: '2026-11-27T18:27:00Z',
+    },
+  ];
+
+  const requisicoes = [
+    {
+      codigo: 'RQB-271126-45',
+      exportacao_id: 'l1',
+      colaborador_nome: 'JOÃO CARLOS',
+      doc_sap: '4904999111',
+      itens: [{ material: '1291809', descricao: 'DISCO DE CORTE 7 POL', doc_sap: '4904999111' }],
+    },
+  ];
+
+  it('sem busca devolve todos os lotes sem codigos destacados', () => {
+    const res = filtrarExportacoesBalcao(lotes, '   ', requisicoes);
+    expect(res.map((r) => r.lote.id)).toEqual(['l1', 'l2']);
+    expect(res[0].codigosEncontrados).toEqual([]);
+  });
+
+  it('localiza lote por codigo RQB (com ou sem hifen) e destaca o codigo encontrado', () => {
+    const r1 = filtrarExportacoesBalcao(lotes, 'RQB-271126-45', requisicoes);
+    expect(r1).toHaveLength(1);
+    expect(r1[0].lote.id).toBe('l1');
+    expect(r1[0].codigosEncontrados).toEqual(['RQB-271126-45']);
+
+    const r2 = filtrarExportacoesBalcao(lotes, 'rqb27112617', requisicoes);
+    expect(r2).toHaveLength(1);
+    expect(r2[0].codigosEncontrados).toEqual(['RQB-271126-17']);
+  });
+
+  it('localiza por responsavel, data DD/MM/AAAA, colaborador, material ou doc SAP', () => {
+    expect(filtrarExportacoesBalcao(lotes, 'ayron 27/11/2026', requisicoes).map((r) => r.lote.id)).toEqual(['l2']);
+
+    const porMaterial = filtrarExportacoesBalcao(lotes, 'disco corte', requisicoes);
+    expect(porMaterial).toHaveLength(1);
+    expect(porMaterial[0].lote.id).toBe('l1');
+    expect(porMaterial[0].codigosEncontrados).toEqual(['RQB-271126-45']);
+
+    const porDoc = filtrarExportacoesBalcao(lotes, '4904999111', requisicoes);
+    expect(porDoc).toHaveLength(1);
+    expect(porDoc[0].codigosEncontrados).toEqual(['RQB-271126-45']);
+
+    const porNomeComAcento = filtrarExportacoesBalcao(lotes, 'joao carlos', requisicoes);
+    expect(porNomeComAcento).toHaveLength(1);
+    expect(porNomeComAcento[0].codigosEncontrados).toEqual(['RQB-271126-45']);
+  });
+
+  it('combina responsavel + codigo especifico destacando o codigo encontrado', () => {
+    const res = filtrarExportacoesBalcao(lotes, 'celso 271126-45', requisicoes);
+    expect(res).toHaveLength(1);
+    expect(res[0].lote.id).toBe('l1');
+    expect(res[0].codigosEncontrados).toEqual(['RQB-271126-45']);
   });
 });

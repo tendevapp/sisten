@@ -79,7 +79,7 @@ import {
   type ConferenciaSemSap, type SituacaoSemSap,
 } from '../../lib/requisicaoBalcaoDocProvavel';
 import { sugerirDocsExportadasSemSap } from '../../lib/requisicaoBalcaoAuditoriaApi';
-import { buscaNoHistorico, faixaForaDaLista, lotesNoPeriodo, mesclarRequisicoes } from '../../lib/requisicaoBalcaoHistorico';
+import { buscaNoHistorico, faixaForaDaLista, filtrarExportacoesBalcao, lotesNoPeriodo, mesclarRequisicoes } from '../../lib/requisicaoBalcaoHistorico';
 import { useDebounce } from '../../lib/useDebounce';
 
 interface Props {
@@ -1028,6 +1028,21 @@ export default function RequisicaoBalcao({ user, onNavigate }: Props) {
         onAlternar={() => setHistoricoAberto((v) => !v)}
         exportacoes={exportacoes}
         requisicoes={requisicoes}
+        onAbrirCodigo={async (codigo) => {
+          const local = requisicoes.find((r) => r.codigo.toUpperCase() === codigo.toUpperCase());
+          if (local) { setDetalhe(local); return; }
+          try {
+            const remota = await buscarRequisicaoBalcaoPorCodigo(codigo);
+            if (remota) {
+              setRequisicoes((prev) => mesclarRequisicoes(prev, [remota]));
+              setDetalhe(remota);
+            } else {
+              toast.error(`Requisição ${codigo} não encontrada.`);
+            }
+          } catch (err) {
+            toast.error(err instanceof Error ? err.message : `Não foi possível abrir ${codigo}.`);
+          }
+        }}
         onReabrir={(lote, ids) => void reabrir(ids, `o lote ${lote.arquivo} (${ids.length} requisição(ões))`)}
       />
 
@@ -2512,16 +2527,25 @@ function AdicionarItem({
 // ===========================================================================
 
 function HistoricoExportacoes({
-  aberto, onAlternar, exportacoes, requisicoes, onReabrir,
+  aberto, onAlternar, exportacoes, requisicoes, onAbrirCodigo, onReabrir,
 }: {
   aberto: boolean;
   onAlternar: () => void;
   exportacoes: ReqBalcaoExportacao[];
   requisicoes: ReqBalcaoRow[];
+  onAbrirCodigo: (codigo: string) => Promise<void>;
   onReabrir: (lote: ReqBalcaoExportacao, ids: string[]) => void;
 }) {
   const toast = useToast();
   const [baixando, setBaixando] = useState<string | null>(null);
+  const [abrindoCodigo, setAbrindoCodigo] = useState<string | null>(null);
+  const [busca, setBusca] = useState('');
+
+  const resultados = useMemo(
+    () => filtrarExportacoesBalcao(exportacoes, busca, requisicoes),
+    [exportacoes, busca, requisicoes],
+  );
+  const buscaAtiva = busca.trim().length > 0;
 
   async function baixarOriginal(lote: ReqBalcaoExportacao) {
     setBaixando(lote.id);
@@ -2534,63 +2558,146 @@ function HistoricoExportacoes({
     }
   }
 
+  async function abrirCodigo(codigo: string) {
+    setAbrindoCodigo(codigo);
+    try {
+      await onAbrirCodigo(codigo);
+    } finally {
+      setAbrindoCodigo(null);
+    }
+  }
+
   if (exportacoes.length === 0) return null;
   return (
     <section className="rounded-xl border" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-raised)' }}>
-      <button type="button" onClick={onAlternar} className="flex w-full items-center justify-between px-4 py-3 text-left">
+      <button type="button" onClick={onAlternar} className="flex w-full items-center justify-between px-4 py-3 text-left cursor-pointer">
         <span className="text-xs font-extrabold" style={{ color: 'var(--ink-primary)' }}>
-          Histórico de exportações ({exportacoes.length})
+          Histórico de exportações ({buscaAtiva ? `${resultados.length} de ${exportacoes.length}` : exportacoes.length})
         </span>
         <ChevronDown className={`h-4 w-4 transition-transform ${aberto ? 'rotate-180' : ''}`} style={{ color: 'var(--ink-muted)' }} />
       </button>
       {aberto && (
-        <ul className="divide-y border-t" style={{ borderColor: 'var(--hairline)' }}>
-          {exportacoes.map((lote) => {
-            // Só as que ainda estão neste lote — reabertas saíram dele.
-            const vigentes = requisicoes.filter((r) => r.exportacao_id === lote.id).map((r) => r.id);
-            return (
-              <li key={lote.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5" style={{ borderColor: 'var(--hairline)' }}>
-                <div className="min-w-0">
-                  <div className="truncate font-mono text-xs font-bold" style={{ color: 'var(--ink-primary)' }}>{lote.arquivo}</div>
-                  <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                    {formatDateTimeBR(lote.created_at)} · {lote.exportado_por_nome ?? '—'} · {lote.total_requisicoes} requisição(ões), {lote.total_itens} item(ns)
-                    {vigentes.length < lote.total_requisicoes && <> · {lote.total_requisicoes - vigentes.length} reaberta(s)</>}
-                  </div>
-                  <div className="truncate text-[10px] font-mono" style={{ color: 'var(--ink-muted)' }}>{lote.codigos.join(', ')}</div>
-                </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  {originalBalcaoDisponivel(lote) ? (
-                    <button
-                      type="button"
-                      onClick={() => void baixarOriginal(lote)}
-                      disabled={baixando !== null}
-                      aria-label={`Baixar original ${lote.arquivo}`}
-                      className="inline-flex items-center gap-1.5 text-[11px] font-bold hover:underline disabled:opacity-50"
-                      style={{ color: 'var(--brand)' }}
-                    >
-                      {baixando === lote.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                      Baixar original
-                    </button>
-                  ) : (
-                    <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                      {lote.original_path ? 'Prazo de download encerrado' : 'Original não arquivado'}
-                    </span>
-                  )}
-                  {vigentes.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => onReabrir(lote, vigentes)}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold hover:underline"
-                      style={{ color: 'var(--brand)' }}
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" /> Reabrir
-                    </button>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="border-t" style={{ borderColor: 'var(--hairline)' }}>
+          <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-card)' }}>
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2" style={{ color: 'var(--ink-muted)' }} />
+              <input
+                type="text"
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Buscar requisição já exportada (código RQB, arquivo, responsável, data, material ou doc. SAP)..."
+                aria-label="Buscar requisição já exportada no histórico de exportações"
+                className="w-full rounded-lg border py-1.5 pl-8 pr-8 text-xs font-medium focus:outline-2 focus:outline-offset-1 border-[var(--hairline)] bg-[var(--surface-raised)] text-[var(--ink-primary)] focus:outline-[var(--brand)]"
+              />
+              {buscaAtiva && (
+                <button
+                  type="button"
+                  onClick={() => setBusca('')}
+                  aria-label="Limpar busca de exportações"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                  style={{ color: 'var(--ink-muted)' }}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            {buscaAtiva && (
+              <span className="text-[11px] font-semibold tabular-nums" style={{ color: 'var(--ink-muted)' }}>
+                {resultados.length} {resultados.length === 1 ? 'lote encontrado' : 'lotes encontrados'}
+              </span>
+            )}
+          </div>
+
+          {resultados.length === 0 ? (
+            <div className="px-4 py-6 text-center text-xs" style={{ color: 'var(--ink-muted)' }}>
+              <p>Nenhuma exportação encontrada para <strong style={{ color: 'var(--ink-primary)' }}>"{busca.trim()}"</strong>.</p>
+              <button
+                type="button"
+                onClick={() => setBusca('')}
+                className="mt-2 font-bold hover:underline cursor-pointer"
+                style={{ color: 'var(--brand)' }}
+              >
+                Limpar busca
+              </button>
+            </div>
+          ) : (
+            <ul className="divide-y" style={{ borderColor: 'var(--hairline)' }}>
+              {resultados.map(({ lote, codigosEncontrados }) => {
+                // Só as que ainda estão neste lote — reabertas saíram dele.
+                const vigentes = requisicoes.filter((r) => r.exportacao_id === lote.id).map((r) => r.id);
+                return (
+                  <li key={lote.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5" style={{ borderColor: 'var(--hairline)' }}>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-mono text-xs font-bold" style={{ color: 'var(--ink-primary)' }}>{lote.arquivo}</div>
+                      <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                        {formatDateTimeBR(lote.created_at)} · {lote.exportado_por_nome ?? '—'} · {lote.total_requisicoes} requisição(ões), {lote.total_itens} item(ns)
+                        {vigentes.length < lote.total_requisicoes && <> · {lote.total_requisicoes - vigentes.length} reaberta(s)</>}
+                      </div>
+                      {codigosEncontrados.length > 0 && (
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          <span className="text-[10px] font-bold" style={{ color: 'var(--ink-muted)' }}>Encontrada(s):</span>
+                          {codigosEncontrados.slice(0, 8).map((codigo) => (
+                            <button
+                              key={codigo}
+                              type="button"
+                              disabled={abrindoCodigo !== null}
+                              onClick={() => void abrirCodigo(codigo)}
+                              title={`Abrir detalhes de ${codigo}`}
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold cursor-pointer hover:opacity-85 disabled:opacity-50"
+                              style={{
+                                background: 'color-mix(in srgb, var(--brand) 14%, var(--surface-card))',
+                                color: 'var(--brand)',
+                                border: '1px solid color-mix(in srgb, var(--brand) 35%, transparent)',
+                              }}
+                            >
+                              {abrindoCodigo === codigo && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                              {codigo}
+                            </button>
+                          ))}
+                          {codigosEncontrados.length > 8 && (
+                            <span className="text-[10px] font-semibold" style={{ color: 'var(--ink-muted)' }}>
+                              +{codigosEncontrados.length - 8}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <div className="truncate text-[10px] font-mono" style={{ color: 'var(--ink-muted)' }}>{lote.codigos.join(', ')}</div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 shrink-0">
+                      {originalBalcaoDisponivel(lote) ? (
+                        <button
+                          type="button"
+                          onClick={() => void baixarOriginal(lote)}
+                          disabled={baixando !== null}
+                          aria-label={`Baixar original ${lote.arquivo}`}
+                          className="inline-flex items-center gap-1.5 text-[11px] font-bold hover:underline disabled:opacity-50 cursor-pointer"
+                          style={{ color: 'var(--brand)' }}
+                        >
+                          {baixando === lote.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                          Baixar original
+                        </button>
+                      ) : (
+                        <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                          {lote.original_path ? 'Prazo de download encerrado' : 'Original não arquivado'}
+                        </span>
+                      )}
+                      {vigentes.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onReabrir(lote, vigentes)}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold hover:underline cursor-pointer"
+                          style={{ color: 'var(--brand)' }}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" /> Reabrir
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       )}
     </section>
   );
