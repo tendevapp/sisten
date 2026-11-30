@@ -3,7 +3,7 @@ import { localDb } from './db/localDb';
 import { Profile, Role } from './types';
 import { supabase } from './db/supabaseClient';
 import { trackLogin, trackPageView } from './lib/usageTracker';
-import { registrarAcessoIp } from './lib/monitoramentoIpApi';
+import { limparCacheRegistroIp, registrarAcessoIp } from './lib/monitoramentoIpApi';
 import { recordRecentPage } from './lib/homePrefs';
 import { canAccessPage, canAccessFormGroup, canAccessForm, canAccessAseRelatorio, isUserAndre, pageIdForPath, tituloAba } from './lib/pages';
 import { marcarDiaSessao, limparDiaSessao, usuarioSessaoPermanente } from './lib/sessaoDiaria';
@@ -22,7 +22,7 @@ import ReporterSincronizacao from './components/offline/ReporterSincronizacao';
 import ReporterDesempenho from './components/desempenho/ReporterDesempenho';
 import NovaVersaoAviso from './components/NovaVersaoAviso';
 import ForcePasswordChangeModal from './components/auth/ForcePasswordChangeModal';
-import ResumoLoginGate from './components/solicitacoes/ResumoLoginGate';
+import AvisoIpDesconhecidoGate, { limparAvisoIpDesconhecidoSessao } from './components/auth/AvisoIpDesconhecidoGate';
 import EscolhaItemQrGate from './components/EscolhaItemQrGate';
 
 // Views
@@ -509,6 +509,8 @@ export default function App() {
             perfilUid = null;
             limparDiaSessao();
             limparCenaSessao();
+            limparCacheRegistroIp();
+            limparAvisoIpDesconhecidoSessao();
             localDb.setCurrentUser(null);
             setUser(null);
           }
@@ -1805,7 +1807,7 @@ export default function App() {
       {user && <ReporterDesempenho usuarioId={user.id} />}
       {user && <NovaVersaoAviso />}
       {user && <FilaOfflineFormularios usuarioId={user.id} emFormulario={currentPath.startsWith('/formularios') || currentPath.startsWith('/qualidade')} />}
-      {activeUser && <ResumoLoginGate user={activeUser} onNavigate={handleNavigate} />}
+      {activeUser && <AvisoIpDesconhecidoGate user={activeUser} />}
       {activeUser && <EscolhaItemQrGate user={activeUser} onNavigate={handleNavigate} />}
     </div>
     </TourRegistryProvider>

@@ -46,7 +46,8 @@ import Modal, { ModalBody, ModalFooter, ModalHeader } from '../ui/Modal';
 import MultiSelectFilter from '../ui/MultiSelectFilter';
 import DateRangeFilter, { type DateRangeValue } from '../ui/DateRangeFilter';
 import {
-  ItemDiligenciamento, dataValida, ehSedexColeta, filtrarItensDiligenciamento, indexarCidadesPorCodigo, montarItens,
+  ItemDiligenciamento, dataValida, ehSedexColeta, filtrarItensDiligenciamento, indexarCidadesPorCodigo,
+  intervaloSemanaCorrente, itemEhColetaDaSemana, montarItens,
   type FiltroChegadaRastreio,
   normalizarChaveTransportadora, resolverPrazoDias, somarDiasCorridos, transportadorasConhecidas,
 } from '../../lib/diligenciamento';
@@ -157,6 +158,7 @@ export default function DiligenciamentoSemMigoTable({ registros, chegadasMap, us
   const [loteObs, setLoteObs] = useState('');
   const [obsLocal, setObsLocal] = useState<Record<string, string>>({});
   const [aplicandoLote, setAplicandoLote] = useState(false);
+  const [salvandoColetaRiPo, setSalvandoColetaRiPo] = useState<string | null>(null);
   const [enviandoColeta, setEnviandoColeta] = useState(false);
   const [modalColeta, setModalColeta] = useState<{ corpo: string; mailtoEmBranco: string } | null>(null);
 
@@ -253,6 +255,7 @@ export default function DiligenciamentoSemMigoTable({ registros, chegadasMap, us
   }), [itens]);
 
   const hojeISO = useMemo(() => dataHojeLocal(), []);
+  const semanaAtual = useMemo(() => intervaloSemanaCorrente(hojeISO), [hojeISO]);
 
   /**
    * Recorte base = fila ordenada filtrada por transportadora (seleção múltipla),
@@ -289,21 +292,22 @@ export default function DiligenciamentoSemMigoTable({ registros, chegadasMap, us
    * para manter as métricas globais visíveis ao filtrar por um dos balões.
    */
   const resumo = useMemo(() => {
-    let pendentes = 0, vencidos = 0, semPrevisao = 0, valorTransito = 0;
+    let pendentes = 0, vencidos = 0, semPrevisao = 0, coletasSemana = 0, valorTransito = 0;
     for (const it of itensBase) {
       if (it.chegou) continue;
       pendentes++;
       valorTransito += it.valor || 0;
       if (!it.previsaoEfetiva) semPrevisao++;
       else if (it.previsaoEfetiva < hojeISO) vencidos++;
+      if (itemEhColetaDaSemana(it, hojeISO)) coletasSemana++;
     }
-    return { pendentes, vencidos, semPrevisao, valorTransito };
+    return { pendentes, vencidos, semPrevisao, coletasSemana, valorTransito };
   }, [itensBase, hojeISO]);
 
   /**
-   * Filtro rápido ao clicar nos balões de resumo (ex.: apenas vencidos ou apenas sem previsão).
+   * Filtro rápido ao clicar nos balões de resumo (ex.: vencidos, sem previsão ou coletas da semana).
    */
-  const [filtroRapido, setFiltroRapido] = useState<'vencidos' | 'sem_previsao' | null>(null);
+  const [filtroRapido, setFiltroRapido] = useState<'vencidos' | 'sem_previsao' | 'coletas_semana' | null>(null);
 
   // Se o filtro rápido estiver ativo mas a quantidade correspondente cair para 0, reseta para ver tudo.
   useEffect(() => {
@@ -311,8 +315,10 @@ export default function DiligenciamentoSemMigoTable({ registros, chegadasMap, us
       setFiltroRapido(null);
     } else if (filtroRapido === 'sem_previsao' && resumo.semPrevisao === 0) {
       setFiltroRapido(null);
+    } else if (filtroRapido === 'coletas_semana' && resumo.coletasSemana === 0) {
+      setFiltroRapido(null);
     }
-  }, [filtroRapido, resumo.vencidos, resumo.semPrevisao]);
+  }, [filtroRapido, resumo.vencidos, resumo.semPrevisao, resumo.coletasSemana]);
 
   /**
    * Recorte visível final = itensBase com aplicação de filtro rápido dos balões (se ativo).
@@ -324,6 +330,7 @@ export default function DiligenciamentoSemMigoTable({ registros, chegadasMap, us
     return filtrarItensDiligenciamento(itensBase, {
       apenasVencidos: filtroRapido === 'vencidos',
       apenasSemPrevisao: filtroRapido === 'sem_previsao',
+      apenasColetasSemana: filtroRapido === 'coletas_semana',
       hojeISO,
     });
   }, [itensBase, filtroRapido, hojeISO]);
@@ -586,6 +593,39 @@ export default function DiligenciamentoSemMigoTable({ registros, chegadasMap, us
     }
   };
 
+  const alternarColetado = async (item: ItemDiligenciamento) => {
+    if (salvandoColetaRiPo === item.riPo) return;
+    const proximo = !item.coletado;
+    setSalvandoColetaRiPo(item.riPo);
+    try {
+      await salvarDiligenciamentoItens(
+        [item.riPo],
+        new Map([[item.riPo, item.docCompra]]),
+        proximo
+          ? {
+              coletado: true,
+              coletado_em: new Date().toISOString(),
+              coletado_por_id: user.id,
+              coletado_por_nome: user.name,
+            }
+          : {
+              coletado: false,
+              coletado_em: null,
+              coletado_por_id: null,
+              coletado_por_nome: null,
+            },
+        { id: user.id, nome: user.name },
+      );
+      await carregarDiligenciamento();
+      toast.success(proximo ? 'Item marcado como coletado.' : 'Marcação de coleta removida.');
+    } catch (e) {
+      console.error('Falha ao atualizar status de coleta:', e);
+      toast.error('Não foi possível atualizar o status de coleta.');
+    } finally {
+      setSalvandoColetaRiPo(null);
+    }
+  };
+
   /**
    * Lista de coleta: o que a logística precisa para ir buscar o material no
    * fornecedor. Sai pelo Outlook (`mailto:`), com destinatário e assunto vindos
@@ -824,7 +864,7 @@ export default function DiligenciamentoSemMigoTable({ registros, chegadasMap, us
 
       {resumo.pendentes > 0 && (
         <div className="space-y-2">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
             <ResumoStat
               rotulo="Pendentes"
               valor={String(resumo.pendentes)}
@@ -848,6 +888,20 @@ export default function DiligenciamentoSemMigoTable({ registros, chegadasMap, us
               onClick={resumo.semPrevisao > 0 ? () => setFiltroRapido(prev => prev === 'sem_previsao' ? null : 'sem_previsao') : undefined}
               title={resumo.semPrevisao > 0 ? (filtroRapido === 'sem_previsao' ? 'Clique para remover o filtro de sem previsão' : 'Clique para filtrar apenas os itens sem previsão') : 'Nenhum item sem previsão'}
             />
+            <ResumoStat
+              rotulo="Coletas da semana"
+              valor={String(resumo.coletasSemana)}
+              cor={resumo.coletasSemana > 0 ? 'var(--series-1)' : undefined}
+              ativo={filtroRapido === 'coletas_semana'}
+              onClick={resumo.coletasSemana > 0 ? () => setFiltroRapido(prev => prev === 'coletas_semana' ? null : 'coletas_semana') : undefined}
+              title={
+                resumo.coletasSemana > 0
+                  ? (filtroRapido === 'coletas_semana'
+                    ? 'Clique para remover o filtro de coletas da semana'
+                    : `Clique para filtrar itens com Fat. Transportadora na semana corrente (${formatDateBR(semanaAtual.inicio)} a ${formatDateBR(semanaAtual.fim)})`)
+                  : `Nenhum item com Fat. Transportadora na semana corrente (${formatDateBR(semanaAtual.inicio)} a ${formatDateBR(semanaAtual.fim)})`
+              }
+            />
             <ResumoStat rotulo="Valor em trânsito" valor={formatBRL(resumo.valorTransito)} />
           </div>
 
@@ -857,15 +911,35 @@ export default function DiligenciamentoSemMigoTable({ registros, chegadasMap, us
               style={{
                 background: filtroRapido === 'vencidos'
                   ? 'color-mix(in srgb, var(--status-critical) 12%, var(--surface-card))'
+                  : filtroRapido === 'coletas_semana'
+                  ? 'color-mix(in srgb, var(--series-1) 12%, var(--surface-card))'
                   : 'color-mix(in srgb, var(--status-warning) 12%, var(--surface-card))',
-                border: `1px solid color-mix(in srgb, ${filtroRapido === 'vencidos' ? 'var(--status-critical)' : 'var(--status-warning)'} 30%, transparent)`,
+                border: `1px solid color-mix(in srgb, ${
+                  filtroRapido === 'vencidos'
+                    ? 'var(--status-critical)'
+                    : filtroRapido === 'coletas_semana'
+                    ? 'var(--series-1)'
+                    : 'var(--status-warning)'
+                } 30%, transparent)`,
                 color: 'var(--ink-primary)',
               }}
             >
               <div className="flex items-center gap-2">
-                <AlertTriangle className={`h-4 w-4 shrink-0 ${filtroRapido === 'vencidos' ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400'}`} />
+                {filtroRapido === 'coletas_semana' ? (
+                  <Truck className="h-4 w-4 shrink-0" style={{ color: 'var(--series-1)' }} />
+                ) : (
+                  <AlertTriangle className={`h-4 w-4 shrink-0 ${filtroRapido === 'vencidos' ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400'}`} />
+                )}
                 <span>
-                  Filtrando por <strong>{filtroRapido === 'vencidos' ? 'itens com previsão vencida' : 'itens sem previsão de entrega'}</strong> ({itensVisiveis.length} {itensVisiveis.length === 1 ? 'item localizado' : 'itens localizados'})
+                  Filtrando por{' '}
+                  <strong>
+                    {filtroRapido === 'vencidos'
+                      ? 'itens com previsão vencida'
+                      : filtroRapido === 'coletas_semana'
+                      ? `coletas da semana (${formatDateBR(semanaAtual.inicio)} a ${formatDateBR(semanaAtual.fim)})`
+                      : 'itens sem previsão de entrega'}
+                  </strong>{' '}
+                  ({itensVisiveis.length} {itensVisiveis.length === 1 ? 'item localizado' : 'itens localizados'})
                 </span>
               </div>
               <button
@@ -1072,6 +1146,7 @@ export default function DiligenciamentoSemMigoTable({ registros, chegadasMap, us
                                 <Th label="Transportadora" />
                                 <Th label="Observação" className="min-w-[160px]" />
                                 <Th label="Chegada (Rastreio)" />
+                                <Th label="Ações" />
                               </tr>
                             </thead>
                             <TableBody>
@@ -1160,6 +1235,13 @@ export default function DiligenciamentoSemMigoTable({ registros, chegadasMap, us
                                     <Td>
                                       <EstadoChegada item={item} />
                                     </Td>
+                                    <Td>
+                                      <BotaoColetado
+                                        item={item}
+                                        salvando={salvandoColetaRiPo === item.riPo}
+                                        onAlternar={() => alternarColetado(item)}
+                                      />
+                                    </Td>
                                   </Tr>
                                 );
                               })}
@@ -1197,7 +1279,7 @@ export default function DiligenciamentoSemMigoTable({ registros, chegadasMap, us
                     <Th label="Transportadora" />
                     <Th label="Observação" className="min-w-[160px]" />
                     <Th label="Chegada (Rastreio)" />
-                    <Th label="Cobrar" />
+                    <Th label="Ações" />
                   </TableHeadRow>
                   <TableBody>
                     {itensVisiveis.map(item => {
@@ -1304,24 +1386,31 @@ export default function DiligenciamentoSemMigoTable({ registros, chegadasMap, us
                             <EstadoChegada item={item} />
                           </Td>
                           <Td>
-                            <button
-                              type="button"
-                              onClick={() => setCobrancaPo({
-                                docCompra: item.docCompra,
-                                fornecedorNome: reg?.fornecedor_name || '',
-                                fornecedorCode: reg?.fornecedor_code || '',
-                              })}
-                              title={`Cobrar fornecedor sobre o PO ${item.docCompra}`}
-                              className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-bold cursor-pointer transition-all hover:opacity-90 active:scale-95"
-                              style={{
-                                borderColor: 'var(--brand)',
-                                color: 'var(--brand)',
-                                background: 'color-mix(in srgb, var(--brand) 8%, var(--surface-card))',
-                              }}
-                            >
-                              <Mail className="h-3 w-3" />
-                              Cobrar
-                            </button>
+                            <div className="flex items-center gap-1.5 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setCobrancaPo({
+                                  docCompra: item.docCompra,
+                                  fornecedorNome: reg?.fornecedor_name || '',
+                                  fornecedorCode: reg?.fornecedor_code || '',
+                                })}
+                                title={`Cobrar fornecedor sobre o PO ${item.docCompra}`}
+                                className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-bold cursor-pointer transition-all hover:opacity-90 active:scale-95"
+                                style={{
+                                  borderColor: 'var(--brand)',
+                                  color: 'var(--brand)',
+                                  background: 'color-mix(in srgb, var(--brand) 8%, var(--surface-card))',
+                                }}
+                              >
+                                <Mail className="h-3 w-3" />
+                                Cobrar
+                              </button>
+                              <BotaoColetado
+                                item={item}
+                                salvando={salvandoColetaRiPo === item.riPo}
+                                onAlternar={() => alternarColetado(item)}
+                              />
+                            </div>
                           </Td>
                         </Tr>
                       );
@@ -1482,6 +1571,8 @@ export default function DiligenciamentoSemMigoTable({ registros, chegadasMap, us
                               valorObservacao={obsLocal[item.ri] ?? item.observacao ?? regPorRi.get(item.riPo)?.obs_comprador ?? ''}
                               onSalvarObservacao={salvarObservacao}
                               onCobrar={(doc, nome, code) => setCobrancaPo({ docCompra: doc, fornecedorNome: nome, fornecedorCode: code })}
+                              salvandoColeta={salvandoColetaRiPo === item.riPo}
+                              onAlternarColetado={() => alternarColetado(item)}
                             />
                           ))}
                         </div>
@@ -1507,6 +1598,8 @@ export default function DiligenciamentoSemMigoTable({ registros, chegadasMap, us
                   valorObservacao={obsLocal[item.ri] ?? item.observacao ?? regPorRi.get(item.riPo)?.obs_comprador ?? ''}
                   onSalvarObservacao={salvarObservacao}
                   onCobrar={(doc, nome, code) => setCobrancaPo({ docCompra: doc, fornecedorNome: nome, fornecedorCode: code })}
+                  salvandoColeta={salvandoColetaRiPo === item.riPo}
+                  onAlternarColetado={() => alternarColetado(item)}
                 />
               ))
             )}
@@ -1905,12 +1998,73 @@ function EstadoChegada({ item }: { item: ItemDiligenciamento }) {
   return <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>Pendente</span>;
 }
 
+/** Botao para sinalizar (ou desfazer) que o item ja foi coletado pela transportadora. */
+function BotaoColetado({
+  item,
+  salvando,
+  onAlternar,
+}: {
+  item: ItemDiligenciamento;
+  salvando: boolean;
+  onAlternar: () => void;
+}) {
+  const desabilitado = salvando || item.chegou;
+  const detalhesColeta = item.coletado
+    ? [
+        item.coletadoPorNome ? `por ${item.coletadoPorNome}` : '',
+        item.coletadoEm ? `em ${formatDateBR(item.coletadoEm.slice(0, 10))}` : '',
+      ].filter(Boolean).join(' ')
+    : '';
+
+  const titulo = item.chegou
+    ? (item.coletado ? `Coletado ${detalhesColeta}`.trim() : 'Item já chegou no almoxarifado')
+    : item.coletado
+      ? `Coletado${detalhesColeta ? ` ${detalhesColeta}` : ''} — clique para desmarcar`
+      : 'Informar que o item já foi coletado';
+
+  return (
+    <button
+      type="button"
+      disabled={desabilitado}
+      onClick={onAlternar}
+      title={titulo}
+      className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-bold transition-all active:scale-95 disabled:opacity-50 ${
+        desabilitado ? 'cursor-not-allowed' : 'cursor-pointer hover:opacity-90'
+      }`}
+      style={
+        item.coletado
+          ? {
+              borderColor: 'var(--status-good)',
+              color: 'var(--status-good)',
+              background: 'color-mix(in srgb, var(--status-good) 12%, var(--surface-card))',
+            }
+          : {
+              borderColor: 'var(--hairline-strong)',
+              color: 'var(--ink-secondary)',
+              background: 'var(--surface-card)',
+            }
+      }
+    >
+      {salvando ? (
+        <Loader2 className="h-3 w-3 animate-spin" />
+      ) : item.coletado ? (
+        <Check className="h-3 w-3" />
+      ) : (
+        <Truck className="h-3 w-3" />
+      )}
+      {item.coletado ? 'Coletado' : 'Foi coletado'}
+    </button>
+  );
+}
+
 /** Cartão de um item — versão mobile da linha da tabela. */
 function ItemCard({
   item, reg, marcado, onAlternarSel, vencido, opcoesTransportadora,
   onAbrirPrazos, onSalvarPrevisao, onSalvarFaturamento, onSalvarTransportadora,
   valorObservacao, onSalvarObservacao,
   onCobrar,
+  salvandoColeta,
+  onAlternarColetado,
 }: {
   item: ItemDiligenciamento;
   reg?: EnrichedSAPRecord;
@@ -1925,6 +2079,8 @@ function ItemCard({
   valorObservacao: string;
   onSalvarObservacao: (item: ItemDiligenciamento, texto: string) => void;
   onCobrar: (docCompra: string, fornecedorNome: string, fornecedorCode: string) => void;
+  salvandoColeta: boolean;
+  onAlternarColetado: () => void;
 }) {
   return (
     <div
@@ -1950,7 +2106,7 @@ function ItemCard({
               <span className="font-mono text-base font-bold" style={{ color: 'var(--ink-primary)' }}>{item.docCompra}</span>
               <BotaoCopiar texto={item.docCompra} rotulo="PO" size="xs" />
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
               <button
                 type="button"
                 onClick={() => onCobrar(item.docCompra, reg?.fornecedor_name || '', reg?.fornecedor_code || '')}
@@ -1964,6 +2120,7 @@ function ItemCard({
               >
                 <Mail className="h-3 w-3" /> Cobrar
               </button>
+              <BotaoColetado item={item} salvando={salvandoColeta} onAlternar={onAlternarColetado} />
               <EstadoChegada item={item} />
             </div>
           </div>

@@ -9,8 +9,10 @@ import {
   dataInicioPeriodo,
   normalizarEntradaCidr,
   type AcessoIpRegistro,
+  type ClassificacaoIp,
   type IpConfiavelCorporativo,
   type PeriodoMonitorIp,
+  type SolicitacaoCadastroIp,
   type TipoEventoIp,
 } from './monitoramentoIp';
 
@@ -20,6 +22,8 @@ const INTERVALO_MIN_SESSAO_MS = 10 * 60 * 1000;
 let ultimoEnvioSessaoMs = 0;
 let ultimoEnvioLoginMs = 0;
 let ultimoIpDetectado: { ip: string | null; pais: string | null } = { ip: null, pais: null };
+let ultimoResultadoIp: ResultadoRegistroIp | null = null;
+const listenersResultadoIp = new Set<(res: ResultadoRegistroIp) => void>();
 
 function obterClienteSemTipagemRestrita(): SupabaseClient | null {
   return supabase ? (supabase as unknown as SupabaseClient) : null;
@@ -45,7 +49,37 @@ export interface ResultadoRegistroIp {
   ip?: string;
   tipo_evento?: TipoEventoIp;
   pais?: string | null;
+  classificacao?: ClassificacaoIp;
+  solicitacao_pendente?: boolean;
   motivo?: string;
+}
+
+export interface ResultadoSolicitacaoIp {
+  ok: boolean;
+  id?: string;
+  ip?: string;
+  pais?: string | null;
+  ja_pendente?: boolean;
+  ja_confiavel?: boolean;
+  motivo?: string;
+}
+
+export function onResultadoRegistroIp(cb: (res: ResultadoRegistroIp) => void): () => void {
+  listenersResultadoIp.add(cb);
+  return () => {
+    listenersResultadoIp.delete(cb);
+  };
+}
+
+export function obterUltimoResultadoRegistroIp(): ResultadoRegistroIp | null {
+  return ultimoResultadoIp;
+}
+
+export function limparCacheRegistroIp(): void {
+  ultimoEnvioSessaoMs = 0;
+  ultimoEnvioLoginMs = 0;
+  ultimoIpDetectado = { ip: null, pais: null };
+  ultimoResultadoIp = null;
 }
 
 /**
@@ -84,6 +118,14 @@ export async function registrarAcessoIp(
     const res = (data ?? null) as ResultadoRegistroIp | null;
     if (res?.ok && res.ip) {
       ultimoIpDetectado = { ip: res.ip, pais: res.pais ?? null };
+      ultimoResultadoIp = res;
+      listenersResultadoIp.forEach(cb => {
+        try {
+          cb(res);
+        } catch {
+          // Listener com erro nao deve quebrar o fluxo de login.
+        }
+      });
     }
     return res;
   } catch (err) {
@@ -248,6 +290,148 @@ export async function revogarIpDoUsuario(id: string): Promise<void> {
 
   if (error) {
     throw new Error(`Falha ao remover confiança do IP: ${error.message}`);
+  }
+}
+
+export async function solicitarCadastroRedeIp(observacao?: string): Promise<ResultadoSolicitacaoIp> {
+  const client = obterClienteSemTipagemRestrita();
+  if (!client) throw new Error('Supabase não inicializado.');
+
+  const { data, error } = await client.rpc('solicitar_cadastro_rede_ip', {
+    p_observacao: observacao?.trim() || null,
+  });
+
+  if (error) {
+    throw new Error(`Falha ao enviar solicitação de cadastro de rede: ${error.message}`);
+  }
+
+  const res = (data ?? { ok: false, motivo: 'resposta_vazia' }) as ResultadoSolicitacaoIp;
+  if (!res.ok) {
+    throw new Error('Não foi possível identificar sua rede atual para solicitar o cadastro.');
+  }
+
+  if (ultimoResultadoIp && ultimoResultadoIp.ip === res.ip) {
+    ultimoResultadoIp = { ...ultimoResultadoIp, solicitacao_pendente: !res.ja_confiavel };
+  }
+
+  return res;
+}
+
+export async function listarSolicitacoesIp(): Promise<SolicitacaoCadastroIp[]> {
+  const client = obterClienteSemTipagemRestrita();
+  if (!client) return [];
+
+  const { data, error } = await client
+    .from('vw_core_solicitacoes_ip')
+    .select('*')
+    .order('criado_em', { ascending: false })
+    .limit(500);
+
+  if (error) {
+    throw new Error(`Falha ao carregar solicitações de cadastro de rede: ${error.message}`);
+  }
+  return (data ?? []) as SolicitacaoCadastroIp[];
+}
+
+export async function aprovarSolicitacaoComoCorporativa(params: {
+  solicitacao: SolicitacaoCadastroIp;
+  adminId: string;
+  rotulo?: string;
+}): Promise<void> {
+  const client = obterClienteSemTipagemRestrita();
+  if (!client) throw new Error('Supabase não inicializado.');
+
+  const validacao = normalizarEntradaCidr(params.solicitacao.ip_texto);
+  if (!validacao.valido) {
+    throw new Error(validacao.erro || 'IP inválido.');
+  }
+
+  // Insere na whitelist se ainda nao existir exatamente este CIDR.
+  const { error: insertErr } = await client
+    .from('core_ips_confiaveis')
+    .insert({
+      cidr: validacao.normalizado,
+      rotulo: params.rotulo?.trim() || 'Rede Corporativa',
+      descricao: `Cadastrada via solicitação de ${params.solicitacao.user_name || params.solicitacao.email || 'usuário'}`,
+      ativo: true,
+      criado_por: params.adminId,
+    });
+
+  if (insertErr && insertErr.code !== '23505') {
+    throw new Error(`Falha ao cadastrar rede corporativa: ${insertErr.message}`);
+  }
+
+  const agora = new Date().toISOString();
+  const { error: updateErr } = await client
+    .from('core_solicitacoes_ip')
+    .update({
+      status: 'aprovada',
+      resolucao_tipo: 'corporativo',
+      resolvido_por: params.adminId,
+      resolvido_em: agora,
+      atualizado_em: agora,
+    })
+    .eq('ip_address', params.solicitacao.ip_texto)
+    .eq('status', 'pendente');
+
+  if (updateErr) {
+    throw new Error(`Rede cadastrada, mas falhou ao atualizar solicitação: ${updateErr.message}`);
+  }
+}
+
+export async function aprovarSolicitacaoParaUsuario(params: {
+  solicitacao: SolicitacaoCadastroIp;
+  adminId: string;
+  adminNome: string;
+}): Promise<void> {
+  const client = obterClienteSemTipagemRestrita();
+  if (!client) throw new Error('Supabase não inicializado.');
+
+  await aprovarIpParaUsuario({
+    userId: params.solicitacao.user_id,
+    ip: params.solicitacao.ip_texto,
+    rotulo: `Aprovado por ${params.adminNome}`,
+    aprovadoPor: params.adminId,
+  });
+
+  const agora = new Date().toISOString();
+  const { error } = await client
+    .from('core_solicitacoes_ip')
+    .update({
+      status: 'aprovada',
+      resolucao_tipo: 'confiavel_usuario',
+      resolvido_por: params.adminId,
+      resolvido_em: agora,
+      atualizado_em: agora,
+    })
+    .eq('id', params.solicitacao.id);
+
+  if (error) {
+    throw new Error(`IP aprovado, mas falhou ao concluir solicitação: ${error.message}`);
+  }
+}
+
+export async function rejeitarSolicitacaoIp(params: {
+  id: string;
+  adminId: string;
+}): Promise<void> {
+  const client = obterClienteSemTipagemRestrita();
+  if (!client) throw new Error('Supabase não inicializado.');
+
+  const agora = new Date().toISOString();
+  const { error } = await client
+    .from('core_solicitacoes_ip')
+    .update({
+      status: 'rejeitada',
+      resolucao_tipo: 'rejeitada',
+      resolvido_por: params.adminId,
+      resolvido_em: agora,
+      atualizado_em: agora,
+    })
+    .eq('id', params.id);
+
+  if (error) {
+    throw new Error(`Falha ao rejeitar solicitação: ${error.message}`);
   }
 }
 

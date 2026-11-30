@@ -4,9 +4,12 @@ import {
   resumirUserAgent,
   agruparAcessosPorUsuario,
   calcularKpisMonitorIp,
+  contarSolicitacoesPendentes,
   detectarIpsCompartilhados,
+  listarUsuariosPorIp,
   dataInicioPeriodo,
   type AcessoIpRegistro,
+  type SolicitacaoCadastroIp,
 } from './monitoramentoIp';
 
 function criarRegistro(parcial: Partial<AcessoIpRegistro> = {}): AcessoIpRegistro {
@@ -109,6 +112,49 @@ describe('monitoramentoIp', () => {
       expect(compartilhados.get('177.22.33.44')).toBe(2);
       expect(compartilhados.get('200.150.10.5')).toBe(1);
     });
+
+    it('lista usuarios distintos por IP ordenados pelo ultimo acesso', () => {
+      const registros: AcessoIpRegistro[] = [
+        criarRegistro({
+          id: '1',
+          user_id: 'u1',
+          user_name: 'ANDRE ARAUJO',
+          email: 'andre@ten.ind.br',
+          ip_texto: '208.87.234.201',
+          ultimo_visto_em: '2026-11-27T08:48:00.000Z',
+        }),
+        criarRegistro({
+          id: '2',
+          user_id: 'u2',
+          user_name: 'CARLOS LIMA',
+          email: 'carlos@ten.ind.br',
+          ip_texto: '208.87.234.201',
+          ultimo_visto_em: '2026-11-28T09:00:00.000Z',
+        }),
+        criarRegistro({
+          id: '3',
+          user_id: 'u1',
+          user_name: 'ANDRE ARAUJO',
+          email: 'andre@ten.ind.br',
+          ip_texto: '208.87.234.201',
+          ultimo_visto_em: '2026-11-29T10:00:00.000Z',
+        }),
+      ];
+
+      const porIp = listarUsuariosPorIp(registros);
+      const usuarios = porIp.get('208.87.234.201') ?? [];
+      expect(usuarios).toHaveLength(2);
+      expect(usuarios[0]).toMatchObject({
+        userId: 'u1',
+        userName: 'ANDRE ARAUJO',
+        ultimoVistoEm: '2026-11-29T10:00:00.000Z',
+      });
+      expect(usuarios[1]).toMatchObject({
+        userId: 'u2',
+        userName: 'CARLOS LIMA',
+        ultimoVistoEm: '2026-11-28T09:00:00.000Z',
+      });
+    });
   });
 
   describe('agruparAcessosPorUsuario', () => {
@@ -159,6 +205,36 @@ describe('monitoramentoIp', () => {
       const ref = new Date('2026-11-18T12:00:00.000Z');
       expect(dataInicioPeriodo('tudo', ref)).toBeNull();
       expect(dataInicioPeriodo('24h', ref)).toBe('2026-11-17T12:00:00.000Z');
+    });
+  });
+
+  describe('contarSolicitacoesPendentes', () => {
+    it('conta apenas solicitacoes com status pendente', () => {
+      const base: SolicitacaoCadastroIp = {
+        id: 's1',
+        user_id: 'u1',
+        user_name: 'ANDRE',
+        email: 'andre@ten.ind.br',
+        sector_id: null,
+        ip_texto: '208.87.234.201',
+        pais: 'US',
+        user_agent: null,
+        observacao: null,
+        status: 'pendente',
+        criado_em: '2026-11-30T10:00:00.000Z',
+        atualizado_em: '2026-11-30T10:00:00.000Z',
+        resolvido_por: null,
+        resolvido_por_nome: null,
+        resolvido_em: null,
+        resolucao_tipo: null,
+        ja_na_whitelist: false,
+      };
+      expect(contarSolicitacoesPendentes([
+        base,
+        { ...base, id: 's2', status: 'aprovada', resolucao_tipo: 'corporativo' },
+        { ...base, id: 's3', status: 'rejeitada', resolucao_tipo: 'rejeitada' },
+        { ...base, id: 's4', status: 'pendente' },
+      ])).toBe(2);
     });
   });
 });

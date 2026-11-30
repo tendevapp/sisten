@@ -161,6 +161,33 @@ export function somarDiasCorridos(dataISO: string, dias: number): string {
 /** Compara duas datas `YYYY-MM-DD` — comparação de string basta no formato ISO. */
 export const antesDeHoje = (dataISO: string, hojeISO: string): boolean => dataISO < hojeISO;
 
+/**
+ * Intervalo da semana corrente (segunda a domingo) no formato `YYYY-MM-DD`,
+ * seguindo a convencao semanal do SISTEN sem passar por `new Date(iso)` UTC.
+ */
+export function intervaloSemanaCorrente(hojeISO = dataHojeLocal()): { inicio: string; fim: string } {
+  const [ano, mes, dia] = hojeISO.slice(0, 10).split('-').map(Number);
+  const diaSemana = new Date(ano, mes - 1, dia).getDay(); // 0 = domingo, 1 = segunda ...
+  const deslocamentoSegunda = (diaSemana + 6) % 7;
+  const inicio = somarDiasCorridos(hojeISO, -deslocamentoSegunda);
+  const fim = somarDiasCorridos(inicio, 6);
+  return { inicio, fim };
+}
+
+/**
+ * Retorna true quando a data `Fat. Transportadora` do item cai na semana corrente
+ * (segunda a domingo).
+ */
+export function itemEhColetaDaSemana(
+  item: Pick<ItemDiligenciamento, 'faturamentoTransportadora'>,
+  hojeISO = dataHojeLocal(),
+): boolean {
+  if (!dataValida(item.faturamentoTransportadora)) return false;
+  const data = item.faturamentoTransportadora.slice(0, 10);
+  const { inicio, fim } = intervaloSemanaCorrente(hojeISO);
+  return data >= inicio && data <= fim;
+}
+
 /* Item e pedido agregados ------------------------------------------------------ */
 
 export type EstadoChegada = 'pendente' | 'parcial' | 'chegou';
@@ -192,6 +219,9 @@ export interface ItemDiligenciamento {
   dataRemessa?: string;
   chegou: boolean;
   dataChegada?: string;
+  coletado?: boolean;
+  coletadoEm?: string;
+  coletadoPorNome?: string;
   /**
    * Transportadora e previsão vieram de um CTe da Bahia Sul já vinculado a
    * este PO (o comprador ainda não digitou nada). É uma sugestão exibida —
@@ -310,6 +340,9 @@ export function montarItens(
         dataRemessa: remessa,
         chegou: !!chegada,
         dataChegada: chegada?.data_chegada,
+        coletado: Boolean(dilig?.coletado),
+        coletadoEm: dilig?.coletado_em || undefined,
+        coletadoPorNome: dilig?.coletado_por_nome || undefined,
         origemBahiaSul: origemBahiaSul || undefined,
         previsaoBahiaSul,
         ctosBahiaSul: origemBahiaSul ? bs!.ctos : undefined,
@@ -549,6 +582,7 @@ export function filtrarItensDiligenciamento(
     fatTransportadora?: FiltroPromessaValor | null;
     apenasVencidos?: boolean;
     apenasSemPrevisao?: boolean;
+    apenasColetasSemana?: boolean;
     /** Chegada registrada pelo almoxarifado no Rastreio Compras. */
     chegada?: FiltroChegadaRastreio;
     hojeISO?: string;
@@ -590,6 +624,9 @@ export function filtrarItensDiligenciamento(
     resultado = resultado.filter(item => !item.chegou && !!item.previsaoEfetiva && item.previsaoEfetiva < hoje);
   } else if (filtros.apenasSemPrevisao) {
     resultado = resultado.filter(item => !item.chegou && !item.previsaoEfetiva);
+  } else if (filtros.apenasColetasSemana) {
+    const hoje = filtros.hojeISO || dataHojeLocal();
+    resultado = resultado.filter(item => !item.chegou && itemEhColetaDaSemana(item, hoje));
   }
 
   return resultado;

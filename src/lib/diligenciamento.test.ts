@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { AlmoxarifadoChegada, CidadeForn, DiligenciamentoItem, EnrichedSAPRecord, PrazoTransporte } from '../types';
 import {
   agruparPorPo, filtrarItensDiligenciamento, filtrarItensPorTransportadoras, filtrarPedidos,
-  indexarCidadesPorCodigo, itemAtendeFiltroFatTransportadora, itemAtendeFiltroPromessa, montarItens,
+  indexarCidadesPorCodigo, intervaloSemanaCorrente, itemAtendeFiltroFatTransportadora,
+  itemAtendeFiltroPromessa, itemEhColetaDaSemana, montarItens,
   normalizarChaveTransportadora, ordenarPedidos, pedidoVencido, resolverPrazoDias,
   somarDiasCorridos, transportadorasConhecidas, ufDoFornecedor,
 } from './diligenciamento';
@@ -503,5 +504,46 @@ describe('itemAtendeFiltroPromessa e filtrarItensDiligenciamento', () => {
       hojeISO: '2026-08-01',
     });
     expect(filtradosAtrasadas.map(i => i.riPo)).toEqual(['po-fat-julho']);
+  });
+
+  it('calcula semana corrente (segunda a domingo) e filtra coletas da semana por Fat. Transportadora', () => {
+    // 2026-11-30 e segunda; 2026-12-03 e quinta; 2026-12-06 e domingo -> mesma semana
+    expect(intervaloSemanaCorrente('2026-11-30')).toEqual({ inicio: '2026-11-30', fim: '2026-12-06' });
+    expect(intervaloSemanaCorrente('2026-12-03')).toEqual({ inicio: '2026-11-30', fim: '2026-12-06' });
+    expect(intervaloSemanaCorrente('2026-12-06')).toEqual({ inicio: '2026-11-30', fim: '2026-12-06' });
+
+    const segunda: any = { ...itemAbril, riPo: 'po-seg', faturamentoTransportadora: '2026-11-30', chegou: false };
+    const sexta: any = { ...itemAbril, riPo: 'po-sex', faturamentoTransportadora: '2026-12-04', chegou: false };
+    const domingoAnterior: any = { ...itemAbril, riPo: 'po-dom-ant', faturamentoTransportadora: '2026-11-29', chegou: false };
+    const proximaSegunda: any = { ...itemAbril, riPo: 'po-prox-seg', faturamentoTransportadora: '2026-12-07', chegou: false };
+    const semFat: any = { ...itemAbril, riPo: 'po-sem-fat', faturamentoTransportadora: undefined, chegou: false };
+    const jaChegou: any = { ...itemAbril, riPo: 'po-chegou', faturamentoTransportadora: '2026-12-02', chegou: true };
+
+    expect(itemEhColetaDaSemana(segunda, '2026-12-03')).toBe(true);
+    expect(itemEhColetaDaSemana(domingoAnterior, '2026-12-03')).toBe(false);
+    expect(itemEhColetaDaSemana(proximaSegunda, '2026-12-03')).toBe(false);
+    expect(itemEhColetaDaSemana(semFat, '2026-12-03')).toBe(false);
+
+    const filtrados = filtrarItensDiligenciamento(
+      [segunda, sexta, domingoAnterior, proximaSegunda, semFat, jaChegou],
+      { apenasColetasSemana: true, hojeISO: '2026-12-03' },
+    );
+    expect(filtrados.map(i => i.riPo)).toEqual(['po-seg', 'po-sex']);
+  });
+
+  it('carrega status coletado e metadados de auditoria em montarItens', () => {
+    const dilig = new Map<string, DiligenciamentoItem>([
+      ['r1-4500001', {
+        ri_po: 'r1-4500001',
+        ri: 'r1',
+        coletado: true,
+        coletado_em: '2026-11-30T11:00:00.000Z',
+        coletado_por_nome: 'ANDRE',
+      }],
+    ]);
+    const [item] = montarItens([registro()], dilig, semChegadas, semCidades, semRegiao, []);
+    expect(item.coletado).toBe(true);
+    expect(item.coletadoEm).toBe('2026-11-30T11:00:00.000Z');
+    expect(item.coletadoPorNome).toBe('ANDRE');
   });
 });

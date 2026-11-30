@@ -952,6 +952,10 @@ export interface DiligenciamentoItem {
   /** Sobrepoe a previsao calculada (remessa + prazo). NULL = usa o calculo. */
   previsao_manual?: string | null;
   observacao?: string | null;
+  coletado?: boolean | null;
+  coletado_em?: string | null;
+  coletado_por_id?: string | null;
+  coletado_por_nome?: string | null;
   atualizado_por_id?: string | null;
   atualizado_por_nome?: string | null;
   created_at?: string;

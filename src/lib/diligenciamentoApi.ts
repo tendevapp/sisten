@@ -106,6 +106,10 @@ export interface PatchDiligenciamentoItem {
   codigo_rastreio?: string | null;
   data_faturamento_transportadora?: string | null;
   previsao_manual?: string | null;
+  coletado?: boolean;
+  coletado_em?: string | null;
+  coletado_por_id?: string | null;
+  coletado_por_nome?: string | null;
 }
 
 /**

@@ -6,6 +6,28 @@
 export type ClassificacaoIp = 'corporativo' | 'confiavel_usuario' | 'desconhecido';
 export type TipoEventoIp = 'login' | 'sessao' | 'troca_ip';
 export type PeriodoMonitorIp = '24h' | '7d' | '30d' | '90d' | 'tudo';
+export type StatusSolicitacaoIp = 'pendente' | 'aprovada' | 'rejeitada';
+export type ResolucaoSolicitacaoIp = 'corporativo' | 'confiavel_usuario' | 'rejeitada';
+
+export interface SolicitacaoCadastroIp {
+  id: string;
+  user_id: string;
+  user_name: string | null;
+  email: string | null;
+  sector_id: string | null;
+  ip_texto: string;
+  pais: string | null;
+  user_agent: string | null;
+  observacao: string | null;
+  status: StatusSolicitacaoIp;
+  criado_em: string;
+  atualizado_em: string;
+  resolvido_por: string | null;
+  resolvido_por_nome: string | null;
+  resolvido_em: string | null;
+  resolucao_tipo: ResolucaoSolicitacaoIp | null;
+  ja_na_whitelist: boolean;
+}
 
 export interface AcessoIpRegistro {
   id: string;
@@ -213,23 +235,75 @@ export function rotuloTipoEvento(t: TipoEventoIp): string {
   return 'Sessão ativa';
 }
 
+export function contarSolicitacoesPendentes(solicitacoes: SolicitacaoCadastroIp[]): number {
+  let total = 0;
+  for (const s of solicitacoes) {
+    if (s.status === 'pendente') total += 1;
+  }
+  return total;
+}
+
+export interface UsuarioPorIp {
+  userId: string;
+  userName: string;
+  email: string;
+  ultimoVistoEm: string;
+}
+
+/**
+ * Mapeia cada IP para os usuarios distintos que o utilizaram no conjunto carregado,
+ * ordenados do acesso mais recente para o mais antigo.
+ */
+export function listarUsuariosPorIp(registros: AcessoIpRegistro[]): Map<string, UsuarioPorIp[]> {
+  const porIp = new Map<string, Map<string, UsuarioPorIp>>();
+
+  for (const r of registros) {
+    let usuarios = porIp.get(r.ip_texto);
+    if (!usuarios) {
+      usuarios = new Map();
+      porIp.set(r.ip_texto, usuarios);
+    }
+
+    const existente = usuarios.get(r.user_id);
+    const nome = r.user_name || r.email || 'Usuário sem nome';
+    const email = r.email || '';
+
+    if (!existente) {
+      usuarios.set(r.user_id, {
+        userId: r.user_id,
+        userName: nome,
+        email,
+        ultimoVistoEm: r.ultimo_visto_em,
+      });
+    } else if (r.ultimo_visto_em > existente.ultimoVistoEm) {
+      existente.ultimoVistoEm = r.ultimo_visto_em;
+      if (r.user_name) existente.userName = r.user_name;
+      if (r.email) existente.email = r.email;
+    }
+  }
+
+  const resultado = new Map<string, UsuarioPorIp[]>();
+  porIp.forEach((usuarios, ip) => {
+    const lista = Array.from(usuarios.values()).sort((a, b) => {
+      const cmpData = b.ultimoVistoEm.localeCompare(a.ultimoVistoEm);
+      if (cmpData !== 0) return cmpData;
+      return a.userName.localeCompare(b.userName, 'pt-BR');
+    });
+    resultado.set(ip, lista);
+  });
+
+  return resultado;
+}
+
 /**
  * Conta quantos usuarios distintos usaram cada IP no conjunto carregado.
  * Util para diferenciar um IP compartilhado (ex: link da empresa ainda nao cadastrado)
  * de um acesso isolado.
  */
 export function detectarIpsCompartilhados(registros: AcessoIpRegistro[]): Map<string, number> {
-  const usuariosPorIp = new Map<string, Set<string>>();
-  for (const r of registros) {
-    let set = usuariosPorIp.get(r.ip_texto);
-    if (!set) {
-      set = new Set();
-      usuariosPorIp.set(r.ip_texto, set);
-    }
-    set.add(r.user_id);
-  }
+  const usuariosPorIp = listarUsuariosPorIp(registros);
   const contagem = new Map<string, number>();
-  usuariosPorIp.forEach((users, ip) => contagem.set(ip, users.size));
+  usuariosPorIp.forEach((users, ip) => contagem.set(ip, users.length));
   return contagem;
 }
 

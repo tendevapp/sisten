@@ -5,7 +5,8 @@
  * por usuario. Somente auditoria/classificacao (sem acoes de bloqueio).
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Building2,
@@ -15,6 +16,7 @@ import {
   ChevronRight,
   Clock,
   Globe,
+  Inbox,
   Laptop,
   Loader2,
   Network,
@@ -35,7 +37,8 @@ import { formatDateTimeBR } from '../../lib/format';
 import {
   agruparAcessosPorUsuario,
   calcularKpisMonitorIp,
-  detectarIpsCompartilhados,
+  contarSolicitacoesPendentes,
+  listarUsuariosPorIp,
   normalizarEntradaCidr,
   resumirUserAgent,
   rotuloClassificacao,
@@ -44,14 +47,20 @@ import {
   type ClassificacaoIp,
   type IpConfiavelCorporativo,
   type PeriodoMonitorIp,
+  type SolicitacaoCadastroIp,
+  type UsuarioPorIp,
 } from '../../lib/monitoramentoIp';
 import {
   adicionarIpConfiavel,
   alternarIpConfiavel,
   aprovarIpParaUsuario,
+  aprovarSolicitacaoComoCorporativa,
+  aprovarSolicitacaoParaUsuario,
   detectarMeuIpAtual,
   listarAcessosIp,
   listarIpsConfiaveis,
+  listarSolicitacoesIp,
+  rejeitarSolicitacaoIp,
   removerIpConfiavel,
   revogarIpDoUsuario,
 } from '../../lib/monitoramentoIpApi';
@@ -61,7 +70,7 @@ interface MonitoramentoIpViewProps {
   sectors: Sector[];
 }
 
-type SubAbaMonitor = 'usuarios' | 'eventos' | 'whitelist';
+type SubAbaMonitor = 'usuarios' | 'eventos' | 'solicitacoes' | 'whitelist';
 type FiltroClassificacao = 'todos' | ClassificacaoIp | 'troca_ip';
 
 const PERIODOS: { valor: PeriodoMonitorIp; label: string }[] = [
@@ -88,6 +97,128 @@ function badgeEvento(tipo: AcessoIpRegistro['tipo_evento']): string {
   return 'bg-slate-50 text-slate-600 border-slate-200';
 }
 
+interface BadgeUsuariosCompartilhadosProps {
+  ip: string;
+  totalUsuarios: number;
+  outrosUsuarios: UsuarioPorIp[];
+}
+
+function BadgeUsuariosCompartilhados({ ip, totalUsuarios, outrosUsuarios }: BadgeUsuariosCompartilhadosProps) {
+  const triggerRef = useRef<HTMLSpanElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const fecharTimerRef = useRef<number | null>(null);
+  const [aberto, setAberto] = useState(false);
+  const [posicao, setPosicao] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
+
+  const cancelarFechamento = () => {
+    if (fecharTimerRef.current !== null) {
+      window.clearTimeout(fecharTimerRef.current);
+      fecharTimerRef.current = null;
+    }
+  };
+
+  const abrir = () => {
+    cancelarFechamento();
+    const el = triggerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const larguraPopover = 300;
+    const margem = 12;
+    const left = Math.max(margem, Math.min(rect.left, window.innerWidth - larguraPopover - margem));
+    const espacoAbaixo = window.innerHeight - rect.bottom;
+
+    if (espacoAbaixo < 240 && rect.top > espacoAbaixo) {
+      setPosicao({ bottom: window.innerHeight - rect.top + 6, left });
+    } else {
+      setPosicao({ top: rect.bottom + 6, left });
+    }
+    setAberto(true);
+  };
+
+  const agendarFechamento = () => {
+    cancelarFechamento();
+    fecharTimerRef.current = window.setTimeout(() => {
+      setAberto(false);
+    }, 120);
+  };
+
+  useEffect(() => () => cancelarFechamento(), []);
+
+  useEffect(() => {
+    if (!aberto) return;
+    const fecharAoRolar = (e: Event) => {
+      if (popoverRef.current && e.target instanceof Node && popoverRef.current.contains(e.target)) {
+        return;
+      }
+      setAberto(false);
+    };
+    window.addEventListener('scroll', fecharAoRolar, true);
+    window.addEventListener('resize', fecharAoRolar);
+    return () => {
+      window.removeEventListener('scroll', fecharAoRolar, true);
+      window.removeEventListener('resize', fecharAoRolar);
+    };
+  }, [aberto]);
+
+  return (
+    <>
+      <span
+        ref={triggerRef}
+        tabIndex={0}
+        onMouseEnter={abrir}
+        onMouseLeave={agendarFechamento}
+        onFocus={abrir}
+        onBlur={agendarFechamento}
+        className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 cursor-help hover:bg-amber-100 transition-colors"
+      >
+        <Users className="w-3 h-3" />
+        Usado por {totalUsuarios} usuários
+      </span>
+      {aberto && posicao && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={popoverRef}
+          role="tooltip"
+          onMouseEnter={cancelarFechamento}
+          onMouseLeave={agendarFechamento}
+          style={{
+            position: 'fixed',
+            top: posicao.top,
+            bottom: posicao.bottom,
+            left: posicao.left,
+            width: 300,
+          }}
+          className="z-50 rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden"
+        >
+          <div className="px-3 py-2 border-b border-slate-100 bg-slate-50/90 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-slate-800 truncate">
+              Também usaram {ip}
+            </span>
+            <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-full px-1.5 py-0.5 shrink-0">
+              {outrosUsuarios.length}
+            </span>
+          </div>
+          <ul className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+            {outrosUsuarios.map(outro => (
+              <li key={outro.userId} className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                <div className="min-w-0">
+                  <p className="font-semibold text-slate-800 truncate">{outro.userName}</p>
+                  {outro.email && outro.email !== outro.userName && (
+                    <p className="text-[10px] text-slate-500 truncate">{outro.email}</p>
+                  )}
+                </div>
+                <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+                  {formatDateTimeBR(outro.ultimoVistoEm)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
 export default function MonitoramentoIpView({ currentUser, sectors }: MonitoramentoIpViewProps) {
   const toast = useToast();
 
@@ -95,6 +226,8 @@ export default function MonitoramentoIpView({ currentUser, sectors }: Monitorame
   const [periodo, setPeriodo] = useState<PeriodoMonitorIp>('7d');
   const [registros, setRegistros] = useState<AcessoIpRegistro[]>([]);
   const [whitelist, setWhitelist] = useState<IpConfiavelCorporativo[]>([]);
+  const [solicitacoes, setSolicitacoes] = useState<SolicitacaoCadastroIp[]>([]);
+  const [filtroStatusSolicitacao, setFiltroStatusSolicitacao] = useState<'pendente' | 'todas'>('pendente');
   const [meuIp, setMeuIp] = useState<{ ip: string | null; pais: string | null }>({ ip: null, pais: null });
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
@@ -125,12 +258,14 @@ export default function MonitoramentoIpView({ currentUser, sectors }: Monitorame
     setCarregando(true);
     setErro(null);
     try {
-      const [acessos, redes] = await Promise.all([
+      const [acessos, redes, pedidos] = await Promise.all([
         listarAcessosIp(p),
         listarIpsConfiaveis(),
+        listarSolicitacoesIp(),
       ]);
       setRegistros(acessos);
       setWhitelist(redes);
+      setSolicitacoes(pedidos);
     } catch (err) {
       setErro((err as Error).message || 'Erro ao carregar dados de monitoramento.');
     } finally {
@@ -151,13 +286,25 @@ export default function MonitoramentoIpView({ currentUser, sectors }: Monitorame
   }, []);
 
   const kpis = useMemo(() => calcularKpisMonitorIp(registros), [registros]);
-  const ipsCompartilhados = useMemo(() => detectarIpsCompartilhados(registros), [registros]);
+  const usuariosPorIp = useMemo(() => listarUsuariosPorIp(registros), [registros]);
   const usuariosAgrupados = useMemo(() => agruparAcessosPorUsuario(registros), [registros]);
 
   const regrasAtivasCount = useMemo(
     () => whitelist.filter(w => w.ativo).length,
     [whitelist],
   );
+
+  const solicitacoesPendentesCount = useMemo(
+    () => contarSolicitacoesPendentes(solicitacoes),
+    [solicitacoes],
+  );
+
+  const solicitacoesFiltradas = useMemo(() => {
+    if (filtroStatusSolicitacao === 'pendente') {
+      return solicitacoes.filter(s => s.status === 'pendente');
+    }
+    return solicitacoes;
+  }, [solicitacoes, filtroStatusSolicitacao]);
 
   const usuariosFiltrados = useMemo(() => {
     const q = busca.trim().toLowerCase();
@@ -309,6 +456,58 @@ export default function MonitoramentoIpView({ currentUser, sectors }: Monitorame
     }
   };
 
+  const handleAprovarSolicitacaoCorporativa = async (sol: SolicitacaoCadastroIp) => {
+    const chave = `sol-corp:${sol.id}`;
+    setProcessandoChave(chave);
+    try {
+      await aprovarSolicitacaoComoCorporativa({
+        solicitacao: sol,
+        adminId: currentUser.id,
+      });
+      toast.success(`Rede ${sol.ip_texto} cadastrada como Rede Corporativa e solicitação aprovada.`);
+      await carregarDados(periodo);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setProcessandoChave(null);
+    }
+  };
+
+  const handleAprovarSolicitacaoUsuario = async (sol: SolicitacaoCadastroIp) => {
+    const chave = `sol-user:${sol.id}`;
+    setProcessandoChave(chave);
+    try {
+      await aprovarSolicitacaoParaUsuario({
+        solicitacao: sol,
+        adminId: currentUser.id,
+        adminNome: currentUser.name,
+      });
+      toast.success(`IP ${sol.ip_texto} aprovado para ${sol.user_name || sol.email || 'o usuário'}.`);
+      await carregarDados(periodo);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setProcessandoChave(null);
+    }
+  };
+
+  const handleRejeitarSolicitacao = async (sol: SolicitacaoCadastroIp) => {
+    const chave = `sol-rej:${sol.id}`;
+    setProcessandoChave(chave);
+    try {
+      await rejeitarSolicitacaoIp({
+        id: sol.id,
+        adminId: currentUser.id,
+      });
+      toast.success(`Solicitação para o IP ${sol.ip_texto} rejeitada.`);
+      await carregarDados(periodo);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setProcessandoChave(null);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Barra superior: sub-abas + periodo + atualizar */}
@@ -338,6 +537,32 @@ export default function MonitoramentoIpView({ currentUser, sectors }: Monitorame
           >
             <Clock className="w-3.5 h-3.5" />
             Histórico de Acessos ({registros.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubAba('solicitacoes')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              subAba === 'solicitacoes'
+                ? 'bg-amber-700 text-white shadow-xs'
+                : solicitacoesPendentesCount > 0
+                  ? 'bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            <Inbox className="w-3.5 h-3.5" />
+            Solicitações de Rede
+            {solicitacoesPendentesCount > 0 ? (
+              <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-black leading-none ${
+                subAba === 'solicitacoes'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-amber-600 text-white'
+              }`}>
+                {solicitacoesPendentesCount}
+              </span>
+            ) : (
+              <span>({solicitacoes.length})</span>
+            )}
           </button>
 
           <button
@@ -393,6 +618,33 @@ export default function MonitoramentoIpView({ currentUser, sectors }: Monitorame
         </div>
       </div>
 
+      {/* Aviso de solicitacoes pendentes de cadastro de rede */}
+      {!carregando && solicitacoesPendentesCount > 0 && subAba !== 'solicitacoes' && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-900">
+          <div className="flex items-start gap-2.5">
+            <Inbox className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">
+                {solicitacoesPendentesCount === 1
+                  ? '1 solicitação pendente de cadastro de rede corporativa.'
+                  : `${solicitacoesPendentesCount} solicitações pendentes de cadastro de rede corporativa.`}
+              </p>
+              <p className="text-amber-800/90 mt-0.5">
+                Usuários informaram estar na TEN ao acessar por um IP ainda não cadastrado na whitelist.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => { setFiltroStatusSolicitacao('pendente'); setSubAba('solicitacoes'); }}
+            className="inline-flex items-center gap-1.5 shrink-0 rounded-xl bg-amber-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-800 cursor-pointer"
+          >
+            <Inbox className="w-3.5 h-3.5" />
+            Ver solicitações
+          </button>
+        </div>
+      )}
+
       {/* Aviso de whitelist vazia */}
       {!carregando && regrasAtivasCount === 0 && subAba !== 'whitelist' && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-900">
@@ -426,7 +678,7 @@ export default function MonitoramentoIpView({ currentUser, sectors }: Monitorame
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <button
           type="button"
-          onClick={() => { setFiltroClassificacao('desconhecido'); if (subAba === 'whitelist') setSubAba('usuarios'); }}
+          onClick={() => { setFiltroClassificacao('desconhecido'); if (subAba === 'whitelist' || subAba === 'solicitacoes') setSubAba('usuarios'); }}
           className={`text-left p-4 rounded-2xl border transition-all cursor-pointer bg-white shadow-2xs hover:shadow-xs flex items-center justify-between ${
             filtroClassificacao === 'desconhecido'
               ? 'border-rose-400 ring-2 ring-rose-100'
@@ -466,7 +718,7 @@ export default function MonitoramentoIpView({ currentUser, sectors }: Monitorame
 
         <button
           type="button"
-          onClick={() => { setFiltroClassificacao('troca_ip'); if (subAba === 'whitelist') setSubAba('eventos'); }}
+          onClick={() => { setFiltroClassificacao('troca_ip'); if (subAba === 'whitelist' || subAba === 'solicitacoes') setSubAba('eventos'); }}
           className={`text-left p-4 rounded-2xl border transition-all cursor-pointer bg-white shadow-2xs hover:shadow-xs flex items-center justify-between ${
             filtroClassificacao === 'troca_ip'
               ? 'border-amber-400 ring-2 ring-amber-100'
@@ -506,7 +758,7 @@ export default function MonitoramentoIpView({ currentUser, sectors }: Monitorame
       )}
 
       {/* Barra de filtros para Por Usuario e Historico */}
-      {subAba !== 'whitelist' && (
+      {(subAba === 'usuarios' || subAba === 'eventos') && (
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-2xs">
           <div className="relative flex-1 max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -651,7 +903,9 @@ export default function MonitoramentoIpView({ currentUser, sectors }: Monitorame
                     {aberto && (
                       <div className="bg-slate-50/70 border-t border-slate-100 px-4 sm:px-11 py-3 space-y-2">
                         {u.ips.map(item => {
-                          const compartilhadoPor = ipsCompartilhados.get(item.ip) ?? 1;
+                          const usuariosNoIp = usuariosPorIp.get(item.ip) ?? [];
+                          const compartilhadoPor = usuariosNoIp.length || 1;
+                          const outrosUsuariosNoIp = usuariosNoIp.filter(outro => outro.userId !== u.userId);
                           const chaveTrust = `trust:${u.userId}:${item.ip}`;
                           const chaveRevoke = item.userIpConhecidoId ? `revoke:${item.userIpConhecidoId}` : '';
                           return (
@@ -676,10 +930,11 @@ export default function MonitoramentoIpView({ currentUser, sectors }: Monitorame
                                     </span>
                                   )}
                                   {item.classificacao === 'desconhecido' && compartilhadoPor > 1 && (
-                                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                                      <Users className="w-3 h-3" />
-                                      Usado por {compartilhadoPor} usuários
-                                    </span>
+                                    <BadgeUsuariosCompartilhados
+                                      ip={item.ip}
+                                      totalUsuarios={compartilhadoPor}
+                                      outrosUsuarios={outrosUsuariosNoIp}
+                                    />
                                   )}
                                 </div>
                                 <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
@@ -762,7 +1017,7 @@ export default function MonitoramentoIpView({ currentUser, sectors }: Monitorame
                 {eventosFiltrados.map(r => {
                   const chaveTrust = `trust:${r.user_id}:${r.ip_texto}`;
                   const chaveRevoke = r.user_ip_conhecido_id ? `revoke:${r.user_ip_conhecido_id}` : '';
-                  const compartilhadoPor = ipsCompartilhados.get(r.ip_texto) ?? 1;
+                  const compartilhadoPor = usuariosPorIp.get(r.ip_texto)?.length ?? 1;
                   return (
                     <tr key={r.id} className="hover:bg-slate-50/60">
                       <td className="py-3 px-4 whitespace-nowrap text-slate-600 tabular-nums">
@@ -841,6 +1096,207 @@ export default function MonitoramentoIpView({ currentUser, sectors }: Monitorame
                 })}
               </tbody>
             </table>
+          )}
+        </div>
+      ) : subAba === 'solicitacoes' ? (
+        /* Sub-aba: Solicitacoes de Cadastro de Rede */
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Solicitações de Cadastro de Rede ({solicitacoesFiltradas.length})
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Pedidos enviados por usuários que clicaram em "Estou na TEN, solicitar cadastro da rede" ao logar em IP desconhecido.
+              </p>
+            </div>
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 shrink-0 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={() => setFiltroStatusSolicitacao('pendente')}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  filtroStatusSolicitacao === 'pendente'
+                    ? 'bg-amber-700 text-white'
+                    : 'text-slate-600 hover:bg-white'
+                }`}
+              >
+                Pendentes ({solicitacoesPendentesCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltroStatusSolicitacao('todas')}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  filtroStatusSolicitacao === 'todas'
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:bg-white'
+                }`}
+              >
+                Todas ({solicitacoes.length})
+              </button>
+            </div>
+          </div>
+
+          {solicitacoesFiltradas.length === 0 ? (
+            <div className="py-14 text-center px-4">
+              <Inbox className="w-9 h-9 text-slate-300 mx-auto mb-2.5" />
+              <p className="text-sm font-bold text-slate-700">
+                {filtroStatusSolicitacao === 'pendente'
+                  ? 'Nenhuma solicitação pendente'
+                  : 'Nenhuma solicitação de cadastro de rede registrada'}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                Quando um usuário fizer login em rede desconhecida e informar que está na TEN, o pedido aparecerá aqui.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {solicitacoesFiltradas.map(sol => {
+                const setorNome = sol.sector_id ? mapaSetores.get(sol.sector_id) : null;
+                const usuariosNoIp = usuariosPorIp.get(sol.ip_texto) ?? [];
+                const compartilhadoPor = usuariosNoIp.length;
+                const outrosUsuariosNoIp = usuariosNoIp.filter(outro => outro.userId !== sol.user_id);
+                const chaveCorp = `sol-corp:${sol.id}`;
+                const chaveUser = `sol-user:${sol.id}`;
+                const chaveRej = `sol-rej:${sol.id}`;
+                const ocupada =
+                  processandoChave === chaveCorp ||
+                  processandoChave === chaveUser ||
+                  processandoChave === chaveRej;
+
+                return (
+                  <div
+                    key={sol.id}
+                    className={`px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                      sol.status === 'pendente' ? '' : 'bg-slate-50/60'
+                    }`}
+                  >
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded-md">
+                          {sol.ip_texto}
+                        </span>
+                        {sol.pais && (
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                            {sol.pais}
+                          </span>
+                        )}
+                        {sol.status === 'pendente' ? (
+                          <span className="inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                            Pendente
+                          </span>
+                        ) : sol.status === 'aprovada' ? (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            <CheckCircle2 className="w-3 h-3" />
+                            {sol.resolucao_tipo === 'confiavel_usuario'
+                              ? 'Aprovada · Usuário'
+                              : 'Aprovada · Rede Corporativa'}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                            Rejeitada
+                          </span>
+                        )}
+                        {sol.status === 'pendente' && sol.ja_na_whitelist && (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                            <ShieldCheck className="w-3 h-3" />
+                            Já coberto na whitelist
+                          </span>
+                        )}
+                        {compartilhadoPor > 1 && (
+                          <BadgeUsuariosCompartilhados
+                            ip={sol.ip_texto}
+                            totalUsuarios={compartilhadoPor}
+                            outrosUsuarios={outrosUsuariosNoIp}
+                          />
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
+                        <span className="font-bold text-slate-900">
+                          {sol.user_name || sol.email || 'Usuário'}
+                        </span>
+                        {sol.email && sol.email !== sol.user_name && (
+                          <span className="text-slate-500">{sol.email}</span>
+                        )}
+                        {setorNome && (
+                          <>
+                            <span className="text-slate-300">•</span>
+                            <span className="inline-flex items-center gap-1 text-slate-500">
+                              <Building2 className="w-3 h-3 text-slate-400" />
+                              {setorNome}
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3 text-slate-400" />
+                          Solicitado em {formatDateTimeBR(sol.criado_em)}
+                        </span>
+                        {sol.user_agent && (
+                          <span className="inline-flex items-center gap-1">
+                            <Laptop className="w-3 h-3 text-slate-400" />
+                            {resumirUserAgent(sol.user_agent)}
+                          </span>
+                        )}
+                      </div>
+
+                      {sol.status !== 'pendente' && sol.resolvido_em && (
+                        <p className="text-[11px] text-slate-400">
+                          {sol.status === 'aprovada' ? 'Aprovada' : 'Rejeitada'}
+                          {sol.resolvido_por_nome ? ` por ${sol.resolvido_por_nome}` : ''} em {formatDateTimeBR(sol.resolvido_em)}
+                        </p>
+                      )}
+                    </div>
+
+                    {sol.status === 'pendente' && (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={ocupada}
+                          onClick={() => handleAprovarSolicitacaoCorporativa(sol)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+                        >
+                          {processandoChave === chaveCorp ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Plus className="w-3 h-3" />
+                          )}
+                          Cadastrar como Rede Corporativa
+                        </button>
+                        <button
+                          type="button"
+                          disabled={ocupada}
+                          onClick={() => handleAprovarSolicitacaoUsuario(sol)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] font-bold text-sky-800 hover:bg-sky-100 disabled:opacity-50 cursor-pointer"
+                        >
+                          {processandoChave === chaveUser ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <UserCheck className="w-3 h-3" />
+                          )}
+                          Confiar p/ usuário
+                        </button>
+                        <button
+                          type="button"
+                          disabled={ocupada}
+                          onClick={() => handleRejeitarSolicitacao(sol)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 disabled:opacity-50 cursor-pointer"
+                        >
+                          {processandoChave === chaveRej ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <X className="w-3 h-3" />
+                          )}
+                          Rejeitar
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       ) : (
