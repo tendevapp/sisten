@@ -114,16 +114,22 @@ export class PdfTextWriter {
   private y: number;
   private readonly contentWidth: number;
   private currentFormCode?: string;
+  /** Tamanho da página: A4 retrato, ou paisagem para tabela larga. */
+  private readonly larguraPagina: number;
+  private readonly alturaPagina: number;
 
   constructor(
     private doc: PDFDocument,
     private font: PDFFont,
     private fontBold: PDFFont,
-    private logo: PDFImage | null = null
+    private logo: PDFImage | null = null,
+    paisagem = false,
   ) {
-    this.page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-    this.y = PAGE_HEIGHT - MARGIN;
-    this.contentWidth = PAGE_WIDTH - MARGIN * 2;
+    this.larguraPagina = paisagem ? PAGE_HEIGHT : PAGE_WIDTH;
+    this.alturaPagina = paisagem ? PAGE_WIDTH : PAGE_HEIGHT;
+    this.page = doc.addPage([this.larguraPagina, this.alturaPagina]);
+    this.y = this.alturaPagina - MARGIN;
+    this.contentWidth = this.larguraPagina - MARGIN * 2;
   }
 
   getPage(): PDFPage {
@@ -156,8 +162,8 @@ export class PdfTextWriter {
 
   ensureSpace(needed: number) {
     if (this.y - needed < MARGIN + 28) {
-      this.page = this.doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-      this.y = PAGE_HEIGHT - MARGIN;
+      this.page = this.doc.addPage([this.larguraPagina, this.alturaPagina]);
+      this.y = this.alturaPagina - MARGIN;
     }
   }
 
@@ -183,7 +189,7 @@ export class PdfTextWriter {
 
     // 2. Caixa de Identificação e Protocolo à Direita
     const rightBoxWidth = 175;
-    const rightBoxX = PAGE_WIDTH - MARGIN - rightBoxWidth;
+    const rightBoxX = this.larguraPagina - MARGIN - rightBoxWidth;
     const rightBoxY = startY - 48;
     const rightBoxHeight = 52;
 
@@ -769,8 +775,8 @@ export class PdfTextWriter {
 
   /** Força início de uma nova página A4 */
   addNewPage() {
-    this.page = this.doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-    this.y = PAGE_HEIGHT - MARGIN;
+    this.page = this.doc.addPage([this.larguraPagina, this.alturaPagina]);
+    this.y = this.alturaPagina - MARGIN;
   }
 
   /** Desenha Tabela de Lista de Presença com Assinaturas Digitais Renderizadas */
@@ -1004,8 +1010,8 @@ export class PdfTextWriter {
     for (let i = 0; i < photos.length; i++) {
       const photo = photos[i];
       // Adiciona uma nova página A4 para o anexo fotográfico
-      this.page = this.doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-      this.y = PAGE_HEIGHT - MARGIN;
+      this.page = this.doc.addPage([this.larguraPagina, this.alturaPagina]);
+      this.y = this.alturaPagina - MARGIN;
 
       // Cabeçalho da Página de Anexo
       this.drawSectionHeader(`EVIDÊNCIA FOTOGRÁFICA / ANEXO #${i + 1} DE ${photos.length}`, photo.title);
@@ -1223,7 +1229,7 @@ export class PdfTextWriter {
       // Linha divisória de rodapé
       page.drawLine({
         start: { x: MARGIN, y: 30 },
-        end: { x: PAGE_WIDTH - MARGIN, y: 30 },
+        end: { x: page.getWidth() - MARGIN, y: 30 },
         thickness: 0.5,
         color: PDF_COLORS.borderLight,
       });
@@ -1241,7 +1247,7 @@ export class PdfTextWriter {
       const pageText = `Página ${pageNum} de ${totalPages}`;
       const textWidth = this.font.widthOfTextAtSize(pageText, 7);
       page.drawText(pageText, {
-        x: PAGE_WIDTH - MARGIN - textWidth,
+        x: page.getWidth() - MARGIN - textWidth,
         y: 20,
         size: 7,
         font: this.fontBold,

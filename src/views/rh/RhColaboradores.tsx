@@ -16,8 +16,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Users, Plus, Search, Edit2, RefreshCw, ArrowLeft, Loader2, Filter,
-  CheckCircle2, XCircle, Clock,
+  CheckCircle2, XCircle, Clock, Download,
 } from 'lucide-react';
+import ExportarColaboradoresModal from '../../components/rh/ExportarColaboradoresModal';
+import { separarPorVinculo } from '../../lib/rhColaboradoresExport';
 import type { Profile, RhPessoa } from '../../types';
 import * as api from '../../lib/rhApi';
 import { useToast } from '../../components/ui/Toast';
@@ -64,6 +66,7 @@ export default function RhColaboradores({ user, onNavigate }: Props) {
   const [editando, setEditando] = useState<RhPessoa | null>(null);
   const [form, setForm] = useState(FORM_VAZIO);
   const [salvando, setSalvando] = useState(false);
+  const [exportando, setExportando] = useState(false);
 
   const carregar = async () => {
     setCarregando(true);
@@ -115,6 +118,16 @@ export default function RhColaboradores({ user, onNavigate }: Props) {
       })
       .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   }, [pessoas, filtros, busca, filtroStatus, filtroVinculo]);
+
+  /** Filtros da tela em texto, para o cabeçalho do PDF. */
+  const resumoFiltros = [
+    filtroStatus === 'ATIVOS' ? 'Ativos' : filtroStatus === 'INATIVOS' ? 'Inativos' : '',
+    filtroVinculo !== 'TODOS' ? `Vínculo ${filtroVinculo}` : '',
+    ...CAMPOS.filter(c => filtros[c]).map(c => `${ROTULO[c]}: ${filtros[c]}`),
+    busca.trim() ? `Busca: "${busca.trim()}"` : '',
+  ].filter(Boolean).join(' · ');
+
+  const gruposVinculo = useMemo(() => separarPorVinculo(filtradas), [filtradas]);
 
   const totalAtivos = useMemo(() => pessoas.filter(p => p.ativo).length, [pessoas]);
   const filtrosAtivos = CAMPOS.filter(c => filtros[c]).length + (busca.trim() ? 1 : 0) + (filtroVinculo !== 'TODOS' ? 1 : 0);
@@ -215,7 +228,7 @@ export default function RhColaboradores({ user, onNavigate }: Props) {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={carregar}
@@ -224,6 +237,15 @@ export default function RhColaboradores({ user, onNavigate }: Props) {
             >
               <RefreshCw className={`h-3.5 w-3.5 ${carregando ? 'animate-spin' : ''}`} />
               Atualizar
+            </button>
+            <button
+              type="button"
+              onClick={() => setExportando(true)}
+              disabled={carregando || filtradas.length === 0}
+              title={`Exportar ${filtradas.length} colaborador(es) (filtros da tela) em Excel ou PDF`}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" /> Exportar
             </button>
             <button
               type="button"
@@ -332,6 +354,11 @@ export default function RhColaboradores({ user, onNavigate }: Props) {
         <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5 dark:border-slate-800">
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
             {filtradas.length} colaborador(es)
+            {gruposVinculo.length > 1 && (
+              <span className="font-semibold text-slate-500 dark:text-slate-400">
+                {' · '}{gruposVinculo.map(([v, l]) => `${v}: ${l.length}`).join(' · ')}
+              </span>
+            )}
           </span>
         </div>
 
@@ -344,8 +371,13 @@ export default function RhColaboradores({ user, onNavigate }: Props) {
             Nenhum colaborador encontrado com esses filtros.
           </p>
         ) : (
+          gruposVinculo.map(([grupoVinculo, listaGrupo]) => (
+          <section key={grupoVinculo} aria-label={`Colaboradores ${grupoVinculo}`}>
+          <h3 className="border-b border-slate-100 bg-slate-50 px-4 py-1.5 text-[11px] font-extrabold uppercase tracking-wide text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
+            {grupoVinculo} · {listaGrupo.length} colaborador(es)
+          </h3>
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-            {filtradas.map(p => {
+            {listaGrupo.map(p => {
               const local = [p.macroarea, p.area, p.subsetor].filter(Boolean).join(' › ');
               const vinculo = p.tipo_vinculo || 'CLT';
               return (
@@ -414,6 +446,8 @@ export default function RhColaboradores({ user, onNavigate }: Props) {
               );
             })}
           </ul>
+          </section>
+          ))
         )}
       </div>
 
@@ -567,6 +601,15 @@ export default function RhColaboradores({ user, onNavigate }: Props) {
             </ModalFooter>
           </form>
         </Modal>
+      )}
+
+      {exportando && (
+        <ExportarColaboradoresModal
+          pessoas={filtradas}
+          filtros={resumoFiltros}
+          geradoPor={user.name}
+          onClose={() => setExportando(false)}
+        />
       )}
     </div>
   );

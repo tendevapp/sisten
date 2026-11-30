@@ -17,6 +17,7 @@ import type {
 } from './rhPlanoTreinamentosViewModel';
 import { createDoc, downloadPdf, PdfTextWriter, PDF_COLORS, docToPdfGerado, baixarPdfGerado, type PdfGerado } from './pdfExport/core';
 import { dataHojeLocal } from './dataLocal';
+import { baixarWorkbookExcel, type AbaExcelConfig } from './rhExportExcel';
 
 const meses = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
@@ -149,64 +150,6 @@ export function criarLinhasAlertasExcel(alertas: Array<{ colaborador: string; re
       al.dias_para_vencimento ?? '',
     ]),
   ];
-}
-
-function colunaExcel(indice: number): string {
-  let resultado = '';
-  for (let atual = indice + 1; atual > 0; atual = Math.floor((atual - 1) / 26)) {
-    resultado = String.fromCharCode(65 + ((atual - 1) % 26)) + resultado;
-  }
-  return resultado;
-}
-
-interface AbaExcelConfig {
-  nome: string;
-  linhas: unknown[][];
-  larguras: number[];
-  datas?: number[];
-  moedas?: number[];
-}
-
-async function baixarWorkbookExcel(abas: AbaExcelConfig[], arquivo: string) {
-  const XLSX = await import('xlsx-js-style');
-  const workbook = XLSX.utils.book_new();
-
-  for (const aba of abas) {
-    const planilha: any = XLSX.utils.aoa_to_sheet(aba.linhas, { cellDates: true });
-    const ultimaColuna = colunaExcel(Math.max(0, aba.larguras.length - 1));
-    planilha['!cols'] = aba.larguras.map((wch) => ({ wch }));
-    planilha['!autofilter'] = { ref: `A1:${ultimaColuna}${Math.max(1, aba.linhas.length)}` };
-    planilha['!freeze'] = { ySplit: 1 };
-
-    for (let coluna = 0; coluna < aba.larguras.length; coluna += 1) {
-      const celula = planilha[`${colunaExcel(coluna)}1`];
-      if (celula) {
-        celula.s = {
-          font: { bold: true, color: { rgb: 'FFFFFF' } },
-          fill: { fgColor: { rgb: '1E3A5F' } },
-          alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
-        };
-      }
-    }
-
-    const datas = aba.datas || [];
-    const moedas = aba.moedas || [];
-
-    aba.linhas.slice(1).forEach((_, indice) => {
-      for (const coluna of datas) {
-        const celula = planilha[`${colunaExcel(coluna)}${indice + 2}`];
-        if (celula?.t === 'd') celula.z = 'dd/mm/yyyy';
-      }
-      for (const coluna of moedas) {
-        const celula = planilha[`${colunaExcel(coluna)}${indice + 2}`];
-        if (celula) celula.z = 'R$ #,##0.00';
-      }
-    });
-
-    XLSX.utils.book_append_sheet(workbook, planilha, aba.nome);
-  }
-
-  XLSX.writeFile(workbook, arquivo);
 }
 
 export async function exportarPlanoTreinamentosExcel(planos: PlanoRh[]) {
