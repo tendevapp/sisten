@@ -69,6 +69,8 @@ export interface SolExtra {
   aprovacao_obs: string | null;
   /** Requisição no Balcão (RQB) que deu baixa na retirada sem saldo. */
   requisicao_balcao_codigo: string | null;
+  /** Encerrada pelo "Baixar Ativo": o que faltava era ativo (imobilizado), sem RQB. */
+  baixa_ativo?: boolean;
   fotos: FotoSolExtra[];
   assinatura_retirante: string | null;
   assinatura_retirante_em: string | null;
@@ -344,6 +346,20 @@ export async function baixarRetiradaSemSaldo(id: string, requisicaoCodigo: strin
   });
   if (error) throw new Error(error.message);
   return Number(data) || 0;
+}
+
+/**
+ * "Baixar Ativo": o que falta na retirada é ativo (imobilizado), que não sai
+ * por Requisição no Balcão. O banco confere, encerra a RSS sem RQB e exclui a
+ * RQB pendente que tinha sobrado. Devolve o código RSS.
+ */
+export async function baixarAtivoRetiradaSemSaldo(id: string, obs?: string): Promise<string> {
+  const { data, error } = await (supabase.rpc as any)('alm_sol_extra_baixar_ativo', {
+    p_id: id,
+    p_obs: obs?.trim() || null,
+  });
+  if (error) throw new Error(error.message);
+  return String(data ?? '');
 }
 
 /**

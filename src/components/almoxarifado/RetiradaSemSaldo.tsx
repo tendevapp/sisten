@@ -15,7 +15,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, BadgeCheck, CheckCircle2, Clock, FileDown, Loader2, PackageCheck, XCircle } from 'lucide-react';
+import { AlertTriangle, BadgeCheck, CheckCircle2, Clock, FileDown, Landmark, Loader2, PackageCheck, XCircle } from 'lucide-react';
 import type { Profile } from '../../types';
 import { useToast } from '../ui/Toast';
 import Modal, { ModalBody, ModalFooter, ModalHeader } from '../ui/Modal';
@@ -28,8 +28,12 @@ import { indexarEstoquePorDeposito } from '../../lib/requisicaoBalcao';
 import { buscarEstoqueBalcao } from '../../lib/requisicaoBalcaoApi';
 import { CHAVE_ABRIR_REQUISICAO_BALCAO } from '../../lib/fichaEpiRequisicao';
 import { APROVACAO_SOL_EXTRA_ROTULO, rotuloStatusSolExtra, type AprovacaoSolExtra } from '../../lib/solicitacaoExtra';
-import type { SolExtra } from '../../lib/solicitacaoExtraApi';
-import { planejarBaixa, requisicaoDaRetirada, type LinhaBaixa } from '../../lib/retiradaSemSaldoBaixa';
+import { baixarAtivoRetiradaSemSaldo, type SolExtra } from '../../lib/solicitacaoExtraApi';
+import {
+  carregarItensBaixados, planejarBaixa, requisicaoDaRetirada, restaSoAtivo, type LinhaBaixa,
+} from '../../lib/retiradaSemSaldoBaixa';
+import { ehItemImobilizado } from '../../lib/solicitacoes';
+import { confirmar } from '../../lib/confirmar';
 import { gerarRetiradaSemSaldoPdf } from '../../lib/pdfExport/exportRetiradaSemSaldoPdf';
 import { GaleriaFotosSolExtra } from './FotosSolicitacaoExtra';
 
@@ -146,7 +150,9 @@ export function ResumoRetirada({ registro: r }: { registro: SolExtra }) {
       {r.status === 'REGULARIZADA' && (
         <section className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm dark:border-emerald-900 dark:bg-emerald-950/30">
           <p className="flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300">
-            <BadgeCheck className="h-4 w-4" /> {rotuloStatusSolExtra(r.status, 'SEM_SALDO')} — requisição {r.requisicao_balcao_codigo}
+            <BadgeCheck className="h-4 w-4" /> {rotuloStatusSolExtra(r.status, 'SEM_SALDO')} — {r.baixa_ativo
+              ? `baixa de ativo, sem requisição${r.requisicao_balcao_codigo ? ` (demais itens na ${r.requisicao_balcao_codigo})` : ''}`
+              : `requisição ${r.requisicao_balcao_codigo}`}
           </p>
           <p className="mt-1 text-emerald-900 dark:text-emerald-200">Por {r.regularizado_por_nome || '—'} em {dataHora(r.regularizado_em)}</p>
           {r.regularizacao_obs && <p className="mt-1 whitespace-pre-wrap text-emerald-900 dark:text-emerald-200">{r.regularizacao_obs}</p>}
@@ -223,7 +229,7 @@ export function BotaoPdfRetirada({ registro, className }: { registro: SolExtra; 
  * saldo. Confirmada, a retirada fica baixada sozinha.
  */
 export function BaixaRetiradaModal({
-  registro, user, onClose, onNavigate, onLiberarParcial,
+  registro, user, onClose, onFeito, onNavigate, onLiberarParcial,
 }: {
   registro: SolExtra;
   user: Profile;
@@ -237,18 +243,47 @@ export function BaixaRetiradaModal({
   const [carregando, setCarregando] = useState(true);
   const [linhas, setLinhas] = useState<LinhaBaixa[]>([]);
   const [abrindo, setAbrindo] = useState(false);
+  const [jaSaiu, setJaSaiu] = useState<boolean[] | undefined>(undefined);
+
+  // Ativo (imobilizado) não entra na requisição: fica fora do plano de baixa.
+  const ativos = registro.itens.filter((it, i) => ehItemImobilizado(it.material) && !jaSaiu?.[i]);
+  const soAtivo = restaSoAtivo(registro.itens, jaSaiu);
 
   useEffect(() => {
-    let ativo = true;
-    buscarEstoqueBalcao(true)
-      .then(estoque => { if (ativo) setLinhas(planejarBaixa(registro.itens, indexarEstoquePorDeposito(estoque, true))); })
-      .catch(err => toast.error(`Não foi possível ler o saldo da ZL0024: ${err instanceof Error ? err.message : String(err)}`))
-      .finally(() => { if (ativo) setCarregando(false); });
-    return () => { ativo = false; };
-  }, [registro.itens, toast]);
+    let vivo = true;
+    const consumo = registro.itens.filter(it => !ehItemImobilizado(it.material));
+    Promise.all([
+      buscarEstoqueBalcao(true)
+        .then(estoque => { if (vivo) setLinhas(planejarBaixa(consumo, indexarEstoquePorDeposito(estoque, true))); })
+        .catch(err => toast.error(`Não foi possível ler o saldo da ZL0024: ${err instanceof Error ? err.message : String(err)}`)),
+      carregarItensBaixados([registro]).then(m => { if (vivo) setJaSaiu(m.get(registro.id)); }),
+    ]).finally(() => { if (vivo) setCarregando(false); });
+    return () => { vivo = false; };
+  }, [registro, toast]);
 
   const semSaldo = linhas.filter(l => !l.cobre);
   const aprovada = registro.aprovacao_status === 'APROVADA';
+
+  const baixarAtivo = async () => {
+    const lista = ativos.map(a => `${a.material} (${formatQtd(a.quantidade)} ${a.unidade})`).join(', ');
+    const ok = await confirmar({
+      titulo: 'Baixar ativo',
+      mensagem: `Ativo (imobilizado) não sai por Requisição no Balcão. A ${registro.codigo} fica regularizada sem RQB: ${lista}.`,
+      confirmarLabel: 'Baixar Ativo',
+    });
+    if (!ok) return;
+    setAbrindo(true);
+    try {
+      await baixarAtivoRetiradaSemSaldo(registro.id);
+      toast.success(`${registro.codigo} baixada como ativo, sem requisição.`);
+      onFeito?.();
+      onClose();
+    } catch (err) {
+      toast.error(`Não foi possível baixar o ativo: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setAbrindo(false);
+    }
+  };
 
   const abrirRequisicao = async () => {
     setAbrindo(true);
@@ -291,6 +326,28 @@ export function BaixaRetiradaModal({
               </p>
             )}
 
+            {ativos.length > 0 && (
+              <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-xs text-violet-900 dark:border-violet-900 dark:bg-violet-950/30 dark:text-violet-200">
+                <p className="flex items-center gap-1.5 font-bold">
+                  <Landmark className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  Ativo (imobilizado) — sai sem Requisição no Balcão
+                </p>
+                <ul className="mt-1.5 space-y-0.5">
+                  {ativos.map((a, i) => (
+                    <li key={`${a.material}-${i}`}>
+                      <span className="font-mono font-semibold">{a.material}</span> · {formatQtd(a.quantidade)} {a.unidade} · {a.descricao}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1.5">
+                  {soAtivo
+                    ? 'Ativo não tem saldo na ZL0024 nem baixa por requisição. "Baixar Ativo" regulariza a retirada sem RQB.'
+                    : 'Fica fora da requisição; quando a requisição dos outros itens for confirmada, a retirada fica regularizada.'}
+                </p>
+              </div>
+            )}
+
+            {!soAtivo && linhas.length > 0 && (<>
             <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
               <table className="w-full text-sm">
                 <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
@@ -332,6 +389,7 @@ export function BaixaRetiradaModal({
                 Todos os itens têm saldo. Abra a requisição, confira depósito e PEP e confirme — a retirada fica baixada.
               </p>
             )}
+            </>)}
           </>
         )}
       </ModalBody>
@@ -340,7 +398,7 @@ export function BaixaRetiradaModal({
         <button type="button" onClick={onClose} disabled={abrindo} className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-60 dark:text-slate-300 dark:hover:bg-slate-800">
           Fechar
         </button>
-        {onLiberarParcial && (
+        {onLiberarParcial && !soAtivo && (
           <button
             type="button"
             onClick={onLiberarParcial}
@@ -350,15 +408,27 @@ export function BaixaRetiradaModal({
             <PackageCheck className="h-4 w-4" /> Liberar itens com saldo
           </button>
         )}
-        <button
-          type="button"
-          onClick={() => void abrirRequisicao()}
-          disabled={abrindo || carregando}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
-        >
-          {abrindo ? <Loader2 className="h-4 w-4 animate-spin" /> : <PackageCheck className="h-4 w-4" />}
-          Abrir requisição no balcão
-        </button>
+        {soAtivo ? (
+          <button
+            type="button"
+            onClick={() => void baixarAtivo()}
+            disabled={abrindo || carregando}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-violet-700 px-4 py-2 text-sm font-bold text-white hover:bg-violet-800 disabled:opacity-50"
+          >
+            {abrindo ? <Loader2 className="h-4 w-4 animate-spin" /> : <Landmark className="h-4 w-4" />}
+            Baixar Ativo
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => void abrirRequisicao()}
+            disabled={abrindo || carregando}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {abrindo ? <Loader2 className="h-4 w-4 animate-spin" /> : <PackageCheck className="h-4 w-4" />}
+            Abrir requisição no balcão
+          </button>
+        )}
       </ModalFooter>
     </Modal>
   );

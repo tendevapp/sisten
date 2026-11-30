@@ -17,7 +17,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Clock, PackageSearch } from 'lucide-react';
+import { CheckCircle2, Clock, Landmark, PackageSearch } from 'lucide-react';
 import { indexarEstoquePorDeposito } from '../../lib/requisicaoBalcao';
 import { buscarEstoqueBalcao } from '../../lib/requisicaoBalcaoApi';
 import { listarSolicitacoesExtraPendentes } from '../../lib/solicitacaoExtraApi';
@@ -81,6 +81,7 @@ const ESTILO: Record<ProntidaoSaldo, { classe: string; icone: typeof Clock }> = 
   pronta: { classe: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300', icone: CheckCircle2 },
   parcial: { classe: 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300', icone: PackageSearch },
   aguardando: { classe: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300', icone: Clock },
+  ativo: { classe: 'bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300', icone: Landmark },
 };
 
 export function SaldoChip({ saldo }: { saldo: SaldoParaRegularizar | undefined }) {
@@ -95,7 +96,9 @@ export function SaldoChip({ saldo }: { saldo: SaldoParaRegularizar | undefined }
   return (
     <span
       className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${classe}`}
-      title={saldo.prontidao === 'aguardando' ? 'Nenhum item tem saldo na ZL0024 ainda — NF não lançada?' : 'Saldo pela última ZL0024 importada'}
+      title={saldo.prontidao === 'aguardando' ? 'Nenhum item tem saldo na ZL0024 ainda — NF não lançada?'
+        : saldo.prontidao === 'ativo' ? 'Ativo (imobilizado) não tem saldo na ZL0024 nem sai por requisição: use "Baixar Ativo"'
+        : 'Saldo pela última ZL0024 importada'}
     >
       <Icone className="h-3 w-3" /> {texto}
     </span>
@@ -107,7 +110,7 @@ export function contarProntidao(
   ids: string[],
   porId: Map<string, SaldoParaRegularizar> | null,
 ): Record<FiltroProntidao, number> {
-  const c: Record<FiltroProntidao, number> = { todas: ids.length, pronta: 0, parcial: 0, aguardando: 0 };
+  const c: Record<FiltroProntidao, number> = { todas: ids.length, pronta: 0, parcial: 0, aguardando: 0, ativo: 0 };
   for (const id of ids) {
     const p = porId?.get(id)?.prontidao;
     if (p) c[p]++;
@@ -127,6 +130,7 @@ export function FiltroSaldo({
     ['pronta', PRONTIDAO_SALDO_ROTULO.pronta],
     ['parcial', PRONTIDAO_SALDO_ROTULO.parcial],
     ['aguardando', PRONTIDAO_SALDO_ROTULO.aguardando],
+    ...(contagem.ativo > 0 ? [['ativo', PRONTIDAO_SALDO_ROTULO.ativo] as [FiltroProntidao, string]] : []),
   ];
   return (
     <div className="flex min-w-0 flex-wrap gap-1.5" role="group" aria-label="Filtrar por saldo na ZL0024">

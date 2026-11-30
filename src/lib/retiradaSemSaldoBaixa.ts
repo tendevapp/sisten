@@ -24,6 +24,7 @@ import { codigoRequisicaoPorOrigem, criarRequisicaoPendenteDeFicha, listarItensB
 import { atualizarDepositosRequisicaoDaRetirada, type SolExtra } from './solicitacaoExtraApi';
 import type { ItemSolExtra } from './solicitacaoExtra';
 import { formatarDataBR } from './fichaEpi';
+import { ehItemImobilizado } from './solicitacoes';
 
 /** Quem dá baixa: o Almoxarifado e o admin. */
 export function podeDarBaixaRetirada(user: Profile): boolean {
@@ -87,15 +88,29 @@ export function planejarBaixa(
  * Situação de uma saída pendente frente à ZL0024 importada:
  * - `pronta`: todo item já tem saldo — dá para regularizar / dar baixa;
  * - `parcial`: só parte dos itens tem;
- * - `aguardando`: nenhum item tem saldo ainda (NF não lançada).
+ * - `aguardando`: nenhum item tem saldo ainda (NF não lançada);
+ * - `ativo`: o que falta é só ativo (imobilizado) — sai pelo "Baixar Ativo",
+ *   sem requisição. Em retirada mista, o ativo não conta nas outras situações.
  */
-export type ProntidaoSaldo = 'pronta' | 'parcial' | 'aguardando';
+export type ProntidaoSaldo = 'pronta' | 'parcial' | 'aguardando' | 'ativo';
 
 export const PRONTIDAO_SALDO_ROTULO: Record<ProntidaoSaldo, string> = {
   pronta: 'Já pode regularizar',
   parcial: 'Saldo parcial',
   aguardando: 'Aguardando saldo',
+  ativo: 'Ativo — baixar sem RQB',
 };
+
+/**
+ * Tudo o que falta baixar na retirada sem saldo é ativo (imobilizado)?
+ * Ativo não tem saldo na ZL0024 nem entra em Requisição no Balcão
+ * (`alm_req_balcao_salvar` recusa): a retirada fecha pelo "Baixar Ativo"
+ * (`alm_sol_extra_baixar_ativo`). `jaSaiu`: itens que saíram em baixa parcial.
+ */
+export function restaSoAtivo(itens: { material: string }[], jaSaiu?: boolean[]): boolean {
+  const faltam = itens.filter((_, i) => !jaSaiu?.[i]);
+  return faltam.length > 0 && faltam.every(it => ehItemImobilizado(it.material));
+}
 
 export interface SaldoParaRegularizar {
   prontidao: ProntidaoSaldo;
@@ -105,6 +120,8 @@ export interface SaldoParaRegularizar {
   totalItens: number;
   /** Itens que já saíram numa baixa parcial (requisição confirmada da mesma retirada). */
   itensBaixados?: number;
+  /** Itens de ativo (imobilizado) que faltam — fora de `itensComSaldo`/`totalItens`, salvo em `ativo`. */
+  itensAtivo?: number;
 }
 
 /** Por retirada (id), item a item na ordem de `itens`: já saiu numa baixa parcial? */
@@ -148,23 +165,32 @@ export function marcarItensBaixados(
  * aqui, mude lá também.
  */
 export function prontidaoRegularizacao(
-  registros: Pick<SolExtra, 'id' | 'status' | 'data' | 'created_at' | 'itens'>[],
+  registros: (Pick<SolExtra, 'id' | 'status' | 'data' | 'created_at' | 'itens'> & { tipo?: SolExtra['tipo'] })[],
   estoquePorDeposito: Map<string, Map<string, MaterialDisponivel>>,
   depositoInativo: (dep: string) => boolean = isDepositoInativo,
   baixados?: ItensBaixadosPorId,
 ): Map<string, SaldoParaRegularizar> {
   const out = new Map<string, SaldoParaRegularizar>();
+  const porId = new Map(registros.map(r => [r.id, r]));
   for (const [id, cobertos] of coberturaItensPendentes(registros, estoquePorDeposito, depositoInativo, baixados)) {
     const jaSaiu = baixados?.get(id);
-    const faltam = cobertos.filter((_, i) => !jaSaiu?.[i]);
+    const registro = porId.get(id);
+    // Ativo só conta à parte na retirada sem saldo (a Extraordinária de Projeto regulariza com doc SAP).
+    const semSaldo = !registro?.tipo || registro.tipo === 'SEM_SALDO';
+    const ehAtivo = cobertos.map((_, i) => semSaldo && ehItemImobilizado(registro?.itens[i]?.material ?? ''));
+    const faltamIdx = cobertos.map((_, i) => i).filter(i => !jaSaiu?.[i]);
+    const faltam = faltamIdx.filter(i => !ehAtivo[i]).map(i => cobertos[i]);
+    const itensAtivo = faltamIdx.filter(i => ehAtivo[i]).length;
     const itensComSaldo = faltam.filter(Boolean).length;
     const totalItens = faltam.length;
-    const itensBaixados = cobertos.length - faltam.length;
+    const itensBaixados = cobertos.length - faltamIdx.length;
     out.set(id, {
-      prontidao: totalItens > 0 && itensComSaldo === totalItens ? 'pronta' : itensComSaldo > 0 ? 'parcial' : 'aguardando',
+      prontidao: totalItens === 0 && itensAtivo > 0 ? 'ativo'
+        : totalItens > 0 && itensComSaldo === totalItens ? 'pronta' : itensComSaldo > 0 ? 'parcial' : 'aguardando',
       itensComSaldo,
       totalItens,
       ...(itensBaixados > 0 ? { itensBaixados } : {}),
+      ...(itensAtivo > 0 ? { itensAtivo } : {}),
     });
   }
   return out;

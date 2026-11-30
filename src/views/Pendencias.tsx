@@ -21,14 +21,14 @@
  */
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { AlertOctagon, ArrowRight, CheckCircle2, LayoutGrid, ListChecks, ListTodo, PackageCheck, PackageOpen, ReceiptText, RefreshCw, Truck, X, XCircle } from 'lucide-react';
+import { AlertOctagon, ArrowRight, CheckCircle2, Landmark, LayoutGrid, ListChecks, ListTodo, PackageCheck, PackageOpen, ReceiptText, RefreshCw, Truck, X, XCircle } from 'lucide-react';
 import type { Profile } from '../types';
 import { useToast } from '../components/ui/Toast';
 import Modal, { ModalBody, ModalFooter, ModalHeader } from '../components/ui/Modal';
 import { localDb } from '../db/localDb';
 import { formatarDataBR } from '../lib/fichaEpi';
 import { listarRetiradasSemSaldo, type SolExtra } from '../lib/solicitacaoExtraApi';
-import { podeDarBaixaRetirada } from '../lib/retiradaSemSaldoBaixa';
+import { podeDarBaixaRetirada, restaSoAtivo } from '../lib/retiradaSemSaldoBaixa';
 import {
   AprovacaoChip, BaixaRetiradaModal, BotaoPdfRetirada, ResumoRetirada, resumoItensRetirada,
 } from '../components/almoxarifado/RetiradaSemSaldo';
@@ -314,20 +314,31 @@ function RetiradasPendentes({ user, onNavigate }: Props) {
               registro={r}
               saldo={saldo.porId?.get(r.id)}
               onAbrir={() => setAberto(r)}
-              selecao={podeEntrarNoLote(r) ? { marcado: selecionadas.has(r.id), onAlternar: () => alternarSelecao(r.id) } : undefined}
+              selecao={podeEntrarNoLote(r) && !restaSoAtivo(r.itens, saldo.baixados?.get(r.id)) ? { marcado: selecionadas.has(r.id), onAlternar: () => alternarSelecao(r.id) } : undefined}
             >
               <BotaoPdfRetirada
                 registro={r}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-blue-400 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
               />
-              <button
-                type="button"
-                disabled={!r.codigo}
-                onClick={() => setBaixando(r)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-              >
-                <PackageCheck className="h-3.5 w-3.5" /> Dar baixa
-              </button>
+              {restaSoAtivo(r.itens, saldo.baixados?.get(r.id)) ? (
+                <button
+                  type="button"
+                  disabled={!r.codigo}
+                  onClick={() => setBaixando(r)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-violet-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-violet-800 disabled:opacity-50"
+                >
+                  <Landmark className="h-3.5 w-3.5" /> Baixar Ativo
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!r.codigo}
+                  onClick={() => setBaixando(r)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <PackageCheck className="h-3.5 w-3.5" /> Dar baixa
+                </button>
+              )}
             </CartaoRetirada>
           ))}
         </Bloco>
@@ -393,7 +404,9 @@ function RetiradasPendentes({ user, onNavigate }: Props) {
                 onClick={() => { setBaixando(aberto); setAberto(null); }}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-700"
               >
-                <PackageCheck className="h-4 w-4" /> Dar baixa
+                {restaSoAtivo(aberto.itens, saldo.baixados?.get(aberto.id))
+                  ? <><Landmark className="h-4 w-4" /> Baixar Ativo</>
+                  : <><PackageCheck className="h-4 w-4" /> Dar baixa</>}
               </button>
             )}
           </ModalFooter>

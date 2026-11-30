@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../db/supabaseClient', () => ({ supabase: {} }));
 
-import { dataImportacaoEstoque, planejarBaixa, prontidaoRegularizacao } from './retiradaSemSaldoBaixa';
+import { dataImportacaoEstoque, planejarBaixa, prontidaoRegularizacao, restaSoAtivo } from './retiradaSemSaldoBaixa';
 import { indexarEstoquePorDeposito } from './requisicaoBalcao';
 import type { EstoqueItem } from '../types';
 
@@ -119,5 +119,40 @@ describe('baixa parcial', () => {
     // 'a' ficou só com o item sem saldo; o saldo de 2 vai para 'b'.
     expect(m.get('a')).toMatchObject({ prontidao: 'aguardando', itensComSaldo: 0, totalItens: 1, itensBaixados: 1 });
     expect(m.get('b')?.prontidao).toBe('pronta');
+  });
+});
+
+describe('retirada com ativo (imobilizado)', () => {
+  const reg = (id: string, itens: ReturnType<typeof item>[], tipo?: 'SEM_SALDO' | 'PROJETO') =>
+    ({ id, status: 'PENDENTE' as const, data: '2026-11-27', created_at: '2026-11-27T08:00:00Z', itens, tipo });
+  const estoque = indexarEstoquePorDeposito([est('0004', '1423913', 5)]);
+
+  it('só ativo: situação "ativo", fora de saldo/total', () => {
+    const m = prontidaoRegularizacao([reg('a', [item('46170', 1)])], estoque, () => false);
+    expect(m.get('a')).toEqual({ prontidao: 'ativo', itensComSaldo: 0, totalItens: 0, itensAtivo: 1 });
+  });
+
+  it('mista: o ativo não conta — pronta quando os outros têm saldo', () => {
+    const m = prontidaoRegularizacao([reg('a', [item('1423913', 1), item('42861', 1)])], estoque, () => false);
+    expect(m.get('a')).toMatchObject({ prontidao: 'pronta', itensComSaldo: 1, totalItens: 1, itensAtivo: 1 });
+  });
+
+  it('o que sobrou depois da baixa parcial é ativo: situação "ativo"', () => {
+    const baixados = new Map([['a', [true, false]]]);
+    const m = prontidaoRegularizacao([reg('a', [item('1423913', 1), item('42861', 1)])], estoque, () => false, baixados);
+    expect(m.get('a')).toMatchObject({ prontidao: 'ativo', itensBaixados: 1, itensAtivo: 1 });
+  });
+
+  it('Extraordinária de Projeto não separa ativo', () => {
+    const m = prontidaoRegularizacao([reg('a', [item('46170', 1)], 'PROJETO')], estoque, () => false);
+    expect(m.get('a')?.prontidao).toBe('aguardando');
+  });
+
+  it('restaSoAtivo olha só o que falta baixar', () => {
+    expect(restaSoAtivo([item('46170', 1)])).toBe(true);
+    expect(restaSoAtivo([item('1423913', 1), item('42861', 1)])).toBe(false);
+    expect(restaSoAtivo([item('1423913', 1), item('42861', 1)], [true, false])).toBe(true);
+    expect(restaSoAtivo([item('46170', 1)], [true])).toBe(false);
+    expect(restaSoAtivo([])).toBe(false);
   });
 });
