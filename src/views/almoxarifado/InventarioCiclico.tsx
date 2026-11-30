@@ -172,6 +172,8 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
   const [busca, setBusca] = useState('');
   const [importando, setImportando] = useState(false);
   const [filtroData, setFiltroData] = useState<FiltroDataAlteracao>('todas');
+  // Situação da lista: os indicadores "Em andamento" e "Aguardando decisão" filtram.
+  const [situacao, setSituacao] = useState<SituacaoLista>('todas');
   const [periodoData, setPeriodoData] = useState({ de: '', ate: '' });
   // Janela de divergências: de todos os inventários (null) ou de um só.
   const [divergencias, setDivergencias] = useState<{ inventarioId: string | null } | null>(null);
@@ -292,6 +294,8 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
     const intervalo = intervaloDoFiltro(filtroData, periodoData);
     return inventarios.filter((i) => {
       if (!dataNoIntervalo(i.data, intervalo)) return false;
+      if (situacao === 'abertos' && i.status !== 'aberto') return false;
+      if (situacao === 'aguardando' && !i.itens.some((x) => x.status === 'aguardando_decisao')) return false;
       if (tokens.length === 0) return true;
       const alvos = [
         i.codigo,
@@ -301,7 +305,7 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
       ];
       return casarTokens(alvos, tokens);
     });
-  }, [inventarios, busca, filtroData, periodoData]);
+  }, [inventarios, busca, filtroData, periodoData, situacao]);
 
   // Separação por dia do inventário (a lista já vem do mais recente).
   const gruposPorData = useMemo(() => {
@@ -315,6 +319,9 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
   const cobertura = useMemo(() => coberturaInventario(estoque, historico), [estoque, historico]);
 
   const emAberto = inventarios.filter((i) => i.status === 'aberto').length;
+  const itensAguardando = inventarios.reduce(
+    (n, i) => n + (i.status === 'aberto' ? i.itens.filter((x) => x.status === 'aguardando_decisao').length : 0), 0);
+  const alternarSituacao = (s: SituacaoLista) => setSituacao((atual) => (atual === s ? 'todas' : s));
   const comDivergencia = inventarios.filter((i) => i.itens.some((x) => x.status === 'divergente')).length;
 
   const confirmarExcluirInventario = async (inv: InventarioRow) => {
@@ -354,6 +361,7 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
         <VistaInventario
           user={user}
           inv={aberto}
+          filtroInicial={situacao === 'aguardando' ? 'aguardando_decisao' : undefined}
           posicoes={posicoesZl}
           onNavigate={onNavigate}
           abrirContagem={abrirContagem}
@@ -406,9 +414,26 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Indicador rotulo="Inventários" valor={historicoCompleto?.length ?? inventarios.length} />
-        <Indicador rotulo="Em andamento" valor={emAberto} destaque={emAberto > 0} />
+        <Indicador
+          rotulo="Em andamento"
+          valor={emAberto}
+          destaque={emAberto > 0}
+          onClick={emAberto > 0 || situacao === 'abertos' ? () => alternarSituacao('abertos') : undefined}
+          ativo={situacao === 'abertos'}
+          acao="Filtrar"
+          dica="Mostrar só os inventários em andamento"
+        />
+        <Indicador
+          rotulo="Aguardando decisão"
+          valor={itensAguardando}
+          destaque={itensAguardando > 0}
+          onClick={itensAguardando > 0 || situacao === 'aguardando' ? () => alternarSituacao('aguardando') : undefined}
+          ativo={situacao === 'aguardando'}
+          acao="Filtrar"
+          dica="Itens que divergiram e esperam recontar ou encerrar: mostrar só os inventários com eles"
+        />
         <Indicador
           rotulo="Com divergência"
           valor={comDivergencia}
@@ -438,6 +463,16 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
         >
           {OPCOES_FILTRO_DATA.map((op) => (
             <option key={op.valor} value={op.valor}>{op.valor === 'todas' ? 'Todas as datas' : op.rotulo}</option>
+          ))}
+        </select>
+        <select
+          value={situacao}
+          onChange={(e) => setSituacao(e.target.value as SituacaoLista)}
+          aria-label="Filtrar pela situação do inventário"
+          className={`${inputCls} w-auto text-xs`}
+        >
+          {(Object.keys(ROTULO_SITUACAO) as SituacaoLista[]).map((s) => (
+            <option key={s} value={s}>{ROTULO_SITUACAO[s]}</option>
           ))}
         </select>
         {filtroData === 'periodo' && (
@@ -509,10 +544,14 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
   );
 }
 
-function Indicador({ rotulo, valor, destaque, critico, onClick, dica }: {
+function Indicador({ rotulo, valor, destaque, critico, onClick, dica, ativo, acao = 'Ver itens' }: {
   rotulo: string; valor: number | string; destaque?: boolean; critico?: boolean;
   /** Com ação, o indicador vira botão (ex.: abrir a lista de divergências). */
   onClick?: () => void; dica?: string;
+  /** Filtro ligado: o indicador fica marcado e o clique desliga. */
+  ativo?: boolean;
+  /** Texto do link sob o número. */
+  acao?: string;
 }) {
   const conteudo = (
     <>
@@ -523,7 +562,11 @@ function Indicador({ rotulo, valor, destaque, critico, onClick, dica }: {
       >
         {valor}
       </span>
-      {onClick && <span className="block text-[10px] font-bold underline" style={{ color: 'var(--ink-secondary)' }}>Ver itens</span>}
+      {onClick && (
+        <span className="block text-[10px] font-bold underline" style={{ color: ativo ? 'var(--brand)' : 'var(--ink-secondary)' }}>
+          {ativo ? 'Filtrando — limpar' : acao}
+        </span>
+      )}
     </>
   );
   const estilo = { borderColor: 'var(--hairline)', background: 'var(--surface-raised)' };
@@ -532,8 +575,9 @@ function Indicador({ rotulo, valor, destaque, critico, onClick, dica }: {
       type="button"
       onClick={onClick}
       title={dica}
-      className="rounded-xl border px-4 py-3 text-left cursor-pointer transition-colors hover:border-[var(--status-critical)]"
-      style={estilo}
+      aria-pressed={ativo === undefined ? undefined : ativo}
+      className={`rounded-xl border px-4 py-3 text-left cursor-pointer transition-colors ${critico ? 'hover:border-[var(--status-critical)]' : 'hover:border-[var(--brand)]'}`}
+      style={ativo ? { ...estilo, borderColor: 'var(--brand)', boxShadow: 'inset 0 0 0 1px var(--brand)' } : estilo}
     >
       {conteudo}
     </button>
@@ -1013,6 +1057,14 @@ function ChipsHistorico({ h, hoje }: { h?: HistoricoItem; hoje: string }) {
 // ===========================================================================
 
 type FiltroItens = 'todos' | 'abertos' | StatusItemInventario;
+
+/** Filtro da lista de inventários pela situação. */
+type SituacaoLista = 'todas' | 'abertos' | 'aguardando';
+const ROTULO_SITUACAO: Record<SituacaoLista, string> = {
+  todas: 'Todas as situações',
+  abertos: 'Em andamento',
+  aguardando: 'Com item aguardando decisão',
+};
 const ROTULO_FILTRO: Record<FiltroItens, string> = {
   todos: 'Todos',
   abertos: 'Em aberto',
@@ -1033,10 +1085,12 @@ function lerOrdem(): OrdemItens {
 }
 
 function VistaInventario({
-  user, inv, posicoes, onNavigate, abrirContagem, onVoltar, onRecarregar, onAdicionar, onExcluido,
+  user, inv, posicoes, onNavigate, abrirContagem, onVoltar, onRecarregar, onAdicionar, onExcluido, filtroInicial,
 }: {
   user: Profile;
   inv: InventarioRow;
+  /** Filtro de itens ao abrir (a lista filtrada por "aguardando decisão" abre nele). */
+  filtroInicial?: FiltroItens;
   /** Posições da ZL0024 por `chavePosicao(material, depósito)`. */
   posicoes: Map<string, string[]>;
   onNavigate?: (path: string) => void;
@@ -1048,7 +1102,7 @@ function VistaInventario({
   onExcluido: () => Promise<void>;
 }) {
   const toast = useToast();
-  const [filtro, setFiltro] = useState<FiltroItens>('abertos');
+  const [filtro, setFiltro] = useState<FiltroItens>(filtroInicial ?? 'abertos');
   const [busca, setBusca] = useState('');
   const [contandoId, setContandoId] = useState<string | null>(abrirContagem?.itemId ?? null);
   const [exportando, setExportando] = useState<'xlsx' | 'pdf' | null>(null);

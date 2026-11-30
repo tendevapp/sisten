@@ -119,6 +119,22 @@ describe('filtros e agrupamentos', () => {
     expect(aplicarFiltro(lista, { ...FILTRO_VAZIO, origem: 'historico' }).map((l) => l.material)).toEqual(['3']);
   });
 
+  it('pesquisa por material, descrição ou inventário, inclusive item em aberto', () => {
+    const linhas = linhasAnalise([
+      inv('INV-171126-01', '2026-11-17', [
+        item({ material: '1393151', descricao: 'BICO SUCCAO ESAB 710297', status: 'aguardando_decisao' }),
+        item({ material: '1283294', descricao: 'DISCO CORTE OX AL' }),
+      ]),
+    ]);
+    const achar = (busca: string) => aplicarFiltro(linhas, { ...FILTRO_VAZIO, busca }).map((l) => l.material);
+    expect(achar('1393151')).toEqual(['1393151']);
+    expect(achar('  bico   esab ')).toEqual(['1393151']);
+    expect(achar('succão')).toEqual(['1393151']);
+    expect(achar('INV-171126')).toEqual(['1393151', '1283294']);
+    expect(achar('bico disco')).toEqual([]);
+    expect(achar('')).toHaveLength(2);
+  });
+
   it('agrupa por dia em ordem cronológica, por depósito e por classe', () => {
     expect(porDia(lista).map((g) => [g.chave, g.encerrados, g.acuracidade])).toEqual([
       ['2026-09-10', 2, 50], ['2026-10-05', 2, 50],

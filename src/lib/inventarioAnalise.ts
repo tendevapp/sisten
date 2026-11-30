@@ -37,6 +37,7 @@ import {
   type HistoricoItem, type ItemInventario,
 } from './inventarioCiclico';
 import { baixaPendenteDoItem, type MovimentoRetrato } from './inventarioBaixaPendente';
+import { casarTokens, extrairPalavrasChave } from './buscaKeywords';
 import type { EstoqueItem } from '../types';
 
 export type OrigemInventario = 'sisten' | 'historico';
@@ -82,6 +83,13 @@ export interface LinhaAnalise {
   valorEstimado: boolean;
   /** Contagens feitas até encerrar (o histórico informa o nº pela planilha). */
   contagens: number;
+  /**
+   * Quantidade da última contagem — o que se sabe de item ainda em aberto
+   * (pendente/aguardando decisão), cujo saldo só aparece ao encerrar.
+   */
+  ultimaContagem: number | null;
+  /** A última contagem divergiu do saldo (item em aberto aguardando decisão). */
+  ultimaDivergente: boolean;
   /** Encerrou na 1ª contagem e bateu. */
   acertouNaPrimeira: boolean;
   /** Retrato da baixa pendente da última contagem; `null` = conta na acuracidade. */
@@ -127,6 +135,7 @@ export function linhasAnalise(
 
       const contagensPlanilha = origemDados ? numero(origemDados['Nº Contagem']) ?? 0 : 0;
       const contagens = Math.max(item.contagens.length, contagensPlanilha);
+      const ultima = [...item.contagens].sort((a, b) => b.numero - a.numero)[0];
 
       linhas.push({
         causa: item.causa_encerramento || [...item.contagens].sort((a, b) => b.numero - a.numero).find(c => c.causa)?.causa || null,
@@ -148,6 +157,8 @@ export function linhasAnalise(
         valor,
         valorEstimado,
         contagens,
+        ultimaContagem: ultima ? ultima.quantidade : null,
+        ultimaDivergente: !!ultima?.divergente,
         acertouNaPrimeira: item.status === 'conferido' && contagens <= 1,
         baixaPendente: baixaPendenteDoItem(item),
       });
@@ -170,12 +181,15 @@ export interface FiltroAnalise {
   classe: string;
   /** `''` = todas. */
   origem: OrigemInventario | '';
+  /** Texto livre: material, descrição ou código do inventário (todas as palavras). */
+  busca: string;
 }
 
-export const FILTRO_VAZIO: FiltroAnalise = { de: '', ate: '', depositos: [], classe: '', origem: '' };
+export const FILTRO_VAZIO: FiltroAnalise = { de: '', ate: '', depositos: [], classe: '', origem: '', busca: '' };
 
 export function aplicarFiltro(linhas: LinhaAnalise[], f: FiltroAnalise): LinhaAnalise[] {
   const depositos = new Set(f.depositos.map((d) => d.trim().padStart(4, '0')));
+  const tokens = extrairPalavrasChave(f.busca);
   return linhas.filter((l) => {
     const dia = l.data.slice(0, 10);
     if (f.de && dia < f.de) return false;
@@ -183,6 +197,7 @@ export function aplicarFiltro(linhas: LinhaAnalise[], f: FiltroAnalise): LinhaAn
     if (depositos.size > 0 && !depositos.has(l.deposito)) return false;
     if (f.classe && l.classe !== f.classe) return false;
     if (f.origem && l.origem !== f.origem) return false;
+    if (tokens.length > 0 && !casarTokens([l.material, l.descricao, l.inventario], tokens)) return false;
     return true;
   });
 }

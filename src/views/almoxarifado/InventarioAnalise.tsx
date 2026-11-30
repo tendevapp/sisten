@@ -10,9 +10,9 @@
  * formulário (FRM.ALM-0015), de onde esta tela só lê.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
-  AlertTriangle, ArrowLeft, ClipboardCheck, DollarSign, Download, Filter, GraduationCap, Package, Percent, RefreshCw, Repeat, Target, X,
+  AlertTriangle, ArrowLeft, ClipboardCheck, DollarSign, Download, Filter, GraduationCap, Package, Percent, RefreshCw, Repeat, Search, Target, X,
 } from 'lucide-react';
 import { localDb } from '../../db/localDb';
 import type { EstoqueItem, Profile } from '../../types';
@@ -99,6 +99,26 @@ function Valor({ linha }: { linha: LinhaAnalise }) {
   );
 }
 
+/** Cor da situação: divergente (encerrado ou aguardando decisão) em vermelho. */
+function corStatus(l: LinhaAnalise): string {
+  if (l.status === 'divergente' || l.status === 'aguardando_decisao') return 'var(--status-critical)';
+  if (l.status === 'conferido') return 'var(--status-good)';
+  return 'var(--ink-muted)';
+}
+
+function StatusLinha({ linha }: { linha: LinhaAnalise }) {
+  const cor = corStatus(linha);
+  return (
+    <span
+      className="inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-bold"
+      style={{ background: `color-mix(in srgb, ${cor} 14%, transparent)`, color: cor }}
+    >
+      {ROTULO_STATUS_ITEM[linha.status]}
+      {linha.baixaPendente ? ' · baixa pendente' : ''}
+    </span>
+  );
+}
+
 export default function InventarioAnalise({ user, onNavigate }: Props) {
   const toast = useToast();
   const [inventarios, setInventarios] = useState<InventarioRow[]>([]);
@@ -106,6 +126,7 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const [filtro, setFiltro] = useState<FiltroAnalise>(FILTRO_VAZIO);
+  const idBusca = useId();
   const [modalComposicao, setModalComposicao] = useState<ComposicaoModalConfig<any> | null>(null);
   // O que está sem baixa AGORA — diz se a requisição do retrato já foi regularizada.
   const [pendentesAgora, setPendentesAgora] = useState<Map<string, BaixaPendenteMaterial> | null>(null);
@@ -572,7 +593,16 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
     });
   }, [colunasIdadeEstoque, filtrosIdadeEstoque]);
 
-  const filtroAtivo = !!(filtro.de || filtro.ate || filtro.depositos.length || filtro.classe || filtro.origem);
+  const filtroAtivo = !!(filtro.de || filtro.ate || filtro.depositos.length || filtro.classe || filtro.origem || filtro.busca.trim());
+  // Com busca, lista tudo o que casou — inclusive item em aberto, que os
+  // indicadores e "Maiores divergências" não mostram (ainda sem resultado).
+  const buscando = filtro.busca.trim() !== '';
+  const encontrados = useMemo(
+    () => (buscando
+      ? [...linhas].sort((a, b) => b.data.localeCompare(a.data) || b.inventario.localeCompare(a.inventario))
+      : []),
+    [linhas, buscando],
+  );
   const periodo = filtro.de || filtro.ate
     ? `${filtro.de ? formatDateBR(filtro.de) : 'início'} a ${filtro.ate ? formatDateBR(filtro.ate) : 'hoje'}`
     : 'Todo o histórico';
@@ -672,6 +702,23 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
           <span className="inline-flex items-center gap-1.5 pb-2 text-[11px] font-black uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>
             <Filter className="h-3.5 w-3.5" /> Filtros
           </span>
+          <div className="min-w-0 flex-1 basis-64">
+            <label htmlFor={idBusca} className="block text-[11px] font-bold" style={{ color: 'var(--ink-muted)' }}>
+              Pesquisar
+            </label>
+            <div className="relative mt-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2" style={{ color: 'var(--ink-muted)' }} />
+              <input
+                id={idBusca}
+                type="search"
+                value={filtro.busca}
+                onChange={(e) => setFiltro((f) => ({ ...f, busca: e.target.value }))}
+                placeholder="Material, descrição ou inventário"
+                className={`${selectCls} w-full pl-8 font-normal`}
+                style={selectStyle}
+              />
+            </div>
+          </div>
           <label className="block text-[11px] font-bold" style={{ color: 'var(--ink-muted)' }}>
             De
             <input
@@ -757,6 +804,85 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
           </div>
         )}
       </div>
+
+      {buscando && (
+        <section className="space-y-2">
+          <div>
+            <h2 className="text-base font-extrabold" style={{ color: 'var(--ink-primary)' }}>
+              Itens encontrados ({formatInt(encontrados.length)})
+            </h2>
+            <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+              Todas as contagens da busca, inclusive itens ainda em aberto. Item em aberto não entra nos indicadores:
+              o saldo e a diferença só aparecem quando ele é encerrado (contagem cega).
+            </p>
+          </div>
+          {encontrados.length === 0 ? (
+            <div className="rounded-xl border border-dashed py-8 text-center text-xs" style={{ borderColor: 'var(--hairline)', color: 'var(--ink-muted)' }}>
+              Nenhuma contagem encontrada para “{filtro.busca.trim()}” no filtro selecionado.
+            </div>
+          ) : (
+            <>
+              <TableCards>
+                {encontrados.map((l) => (
+                  <TableCardRow key={`${l.inventarioId}-${l.chave}`} accent={corStatus(l)}>
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="min-w-0 text-sm font-bold line-clamp-2" style={{ color: 'var(--ink-primary)' }}>{l.descricao || l.material}</p>
+                      <StatusLinha linha={l} />
+                    </div>
+                    <p className="font-mono text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      {l.material} · {formatDeposito(l.deposito)} · {l.inventario} · {formatDateBR(l.data)}
+                    </p>
+                    <p className="text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                      {l.encerrado
+                        ? <>Saldo {l.saldo === null ? '—' : formatQtd(l.saldo)} · contado {l.contado === null ? '—' : formatQtd(l.contado)} · dif. <Diferenca valor={l.diferenca} /></>
+                        : <>Última contagem {l.ultimaContagem === null ? '—' : formatQtd(l.ultimaContagem)} · {l.contagens} {l.contagens === 1 ? 'contagem' : 'contagens'}</>}
+                    </p>
+                  </TableCardRow>
+                ))}
+              </TableCards>
+              <TableDesktop>
+                <TableShell maxHeight="420px">
+                  <table className="w-full text-xs">
+                    <TableHeadRow>
+                      <Th label="Data" />
+                      <Th label="Inventário" />
+                      <Th label="Material" />
+                      <Th label="Depósito" />
+                      <Th label="Situação" />
+                      <Th label="Saldo ZL0024" align="right" />
+                      <Th label="Contado" align="right" />
+                      <Th label="Diferença" align="right" />
+                      <Th label="Contagens" align="right" />
+                    </TableHeadRow>
+                    <TableBody>
+                      {encontrados.map((l) => (
+                        <Tr key={`${l.inventarioId}-${l.chave}`} accent={corStatus(l)}>
+                          <Td numeric>{formatDateBR(l.data)}</Td>
+                          <Td mono>{l.inventario}</Td>
+                          <Td>
+                            <span className="font-mono font-bold" style={{ color: 'var(--ink-primary)' }}>{l.material}</span>
+                            <span className="block max-w-[320px] truncate" title={l.descricao}>{l.descricao || '—'}</span>
+                          </Td>
+                          <Td>{formatDeposito(l.deposito)}</Td>
+                          <Td><StatusLinha linha={l} /></Td>
+                          <Td align="right" numeric>{l.saldo === null ? '—' : formatQtd(l.saldo)}</Td>
+                          <Td align="right" numeric>
+                            {l.encerrado
+                              ? (l.contado === null ? '—' : formatQtd(l.contado))
+                              : (l.ultimaContagem === null ? '—' : <span title="Última contagem — item ainda em aberto">{formatQtd(l.ultimaContagem)}</span>)}
+                          </Td>
+                          <Td align="right"><Diferenca valor={l.encerrado ? l.diferenca : null} /></Td>
+                          <Td align="right" numeric>{l.contagens}</Td>
+                        </Tr>
+                      ))}
+                    </TableBody>
+                  </table>
+                </TableShell>
+              </TableDesktop>
+            </>
+          )}
+        </section>
+      )}
 
       {!loading && !erro && todas.length === 0 ? (
         <div className="rounded-xl border border-dashed py-14 text-center text-sm" style={{ borderColor: 'var(--hairline)', color: 'var(--ink-muted)' }}>
