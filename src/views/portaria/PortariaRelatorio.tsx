@@ -1221,9 +1221,12 @@ export default function PortariaRelatorio({ user, onNavigate }: Props) {
         });
       }
 
-      // Se marcado "Fará Briefing", abre uma sessão de Briefing ÚNICA para este formulário
-      if (formOcorrencia.fara_briefing && pessoasValidas.length > 0 && !ocorrenciaEmEdicao) {
-        await api.criarSessaoBriefingParaOcorrencia({
+      // "Fará Briefing" abre uma sessão de Briefing ÚNICA para este lançamento:
+      // no lançamento novo e também na edição que marca a opção antes desmarcada
+      // (sem isso a ocorrência ficava "[BRIEFING PENDENTE]" sem turma no Briefing).
+      const passouAFazerBriefing = formOcorrencia.fara_briefing && !ocorrenciaEmEdicao?.fara_briefing;
+      if (passouAFazerBriefing && pessoasValidas.length > 0) {
+        const sessao = await api.criarSessaoBriefingParaOcorrencia({
           empresa: formOcorrencia.empresa,
           pessoas: pessoasValidas,
           autorizado_por: formOcorrencia.autorizado_por,
@@ -1231,7 +1234,8 @@ export default function PortariaRelatorio({ user, onNavigate }: Props) {
           horario: formOcorrencia.horario,
           criado_por: user.id,
         });
-        toast.success(`Sessão de Briefing criada para ${pessoasValidas.length} participante(s)!`);
+        if (sessao) toast.success(`Sessão de Briefing criada para ${pessoasValidas.length} participante(s)!`);
+        else toast.error('Lançamento salvo, mas a sessão de Briefing não foi criada. Abra-a pelo Briefing de Segurança.');
       }
 
       rascunhoOcorrencia.concluir();

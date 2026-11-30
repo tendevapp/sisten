@@ -140,20 +140,18 @@ export default function PortariaBriefing({ user, onNavigate }: Props) {
   const [itemParaExcluir, setItemParaExcluir] = useState<PortBriefingSessao | null>(null);
   const [salvando, setSalvando] = useState(false);
 
+  // A lista vem leve (sem a imagem das assinaturas, ver listarSessoesBriefing);
+  // a turma aberta é relida inteira pelo efeito abaixo.
   const carregarSessoes = useCallback(async (selecionarId?: string) => {
     try {
       const data = await api.listarSessoesBriefing();
       setSessoes(data);
       setSessaoAtiva((prev) => {
-        if (selecionarId) {
-          const matchNovo = data.find((s) => s.id === selecionarId);
-          if (matchNovo) return matchNovo;
-        }
-        if (prev) {
-          const match = data.find((s) => s.id === prev.id);
-          return match || data[0] || null;
-        }
-        return data[0] || null;
+        const alvoId = (selecionarId && data.some((s) => s.id === selecionarId)) ? selecionarId : prev?.id;
+        const match = (alvoId && data.find((s) => s.id === alvoId)) || data[0] || null;
+        // Mesma turma já aberta e completa: fica a completa (com as imagens).
+        if (match && prev && prev.id === match.id && !prev.semAssinaturas) return prev;
+        return match;
       });
     } catch (e) {
       toast.error(`Erro ao carregar sessões de briefing: ${(e as Error).message}`);
@@ -165,6 +163,26 @@ export default function PortariaBriefing({ user, onNavigate }: Props) {
   useEffect(() => {
     carregarSessoes();
   }, [carregarSessoes]);
+
+  // Turma aberta: busca só ela com as assinaturas.
+  const idAtivo = sessaoAtiva?.id;
+  const ativoResumido = !!sessaoAtiva?.semAssinaturas;
+  useEffect(() => {
+    if (!idAtivo || !ativoResumido) return;
+    let vivo = true;
+    api.obterSessaoBriefing(idAtivo)
+      .then((completa) => {
+        if (vivo && completa) setSessaoAtiva((prev) => (prev?.id === completa.id ? completa : prev));
+      })
+      .catch((e) => console.error('Erro ao abrir a turma de briefing:', e));
+    return () => { vivo = false; };
+  }, [idAtivo, ativoResumido]);
+
+  /** Troca a turma na lista pela versão nova, sem reler a lista inteira. */
+  const atualizarNaLista = (s: PortBriefingSessao) => {
+    setSessaoAtiva(s);
+    setSessoes((lista) => lista.map((x) => (x.id === s.id ? s : x)));
+  };
 
   const handleSalvarAssinaturaParticipante = async (dataUrl: string) => {
     if (!sessaoAtiva || !participanteParaAssinar) return;
@@ -186,8 +204,8 @@ export default function PortariaBriefing({ user, onNavigate }: Props) {
       setParticipanteParaAssinar(null);
 
       const sessaoAtualizada = await api.obterSessaoBriefing(sessaoAtiva.id);
-      if (sessaoAtualizada) setSessaoAtiva(sessaoAtualizada);
-      carregarSessoes(sessaoAtiva.id);
+      if (sessaoAtualizada) atualizarNaLista(sessaoAtualizada);
+      else carregarSessoes(sessaoAtiva.id);
     } catch (err: any) {
       toast.error('Erro ao salvar assinatura: ' + (err.message || ''));
     } finally {
@@ -203,8 +221,8 @@ export default function PortariaBriefing({ user, onNavigate }: Props) {
       await api.removerParticipanteBriefing(part.id, user.id);
       setParticipanteParaRemover(null);
       const sessaoAtualizada = await api.obterSessaoBriefing(sessaoId);
-      if (sessaoAtualizada) setSessaoAtiva(sessaoAtualizada);
-      carregarSessoes(sessaoId);
+      if (sessaoAtualizada) atualizarNaLista(sessaoAtualizada);
+      else carregarSessoes(sessaoId);
       toast.undo(
         `Participante ${part.nome} removido.`,
         async () => {
@@ -212,8 +230,8 @@ export default function PortariaBriefing({ user, onNavigate }: Props) {
             await api.restaurarParticipanteBriefing(part.id);
             toast.success(`Participante ${part.nome} restaurado com sucesso.`);
             const sRec = await api.obterSessaoBriefing(sessaoId);
-            if (sRec) setSessaoAtiva(sRec);
-            carregarSessoes(sessaoId);
+            if (sRec) atualizarNaLista(sRec);
+            else carregarSessoes(sessaoId);
           } catch (err: any) {
             toast.error('Erro ao desfazer exclusão: ' + (err?.message || ''));
           }
@@ -283,23 +301,22 @@ export default function PortariaBriefing({ user, onNavigate }: Props) {
   };
 
   const handleExportarConsolidado = () => {
-    const sessoesParaExportar = sessoes.filter((s) =>
-      sessoesSelecionadasIds.includes(s.id)
-    );
-    if (sessoesParaExportar.length === 0) {
+    const ids = sessoes.filter((s) => sessoesSelecionadasIds.includes(s.id)).map((s) => s.id);
+    if (ids.length === 0) {
       toast.error('Selecione ao menos uma sessão para exportar.');
       return;
     }
 
+    // A lista não tem as imagens das assinaturas: o PDF busca as turmas completas.
     setPdfPreview({
-      gerar: () => gerarBriefingConsolidadoPdf(sessoesParaExportar),
-      titulo: `Briefing Consolidado (${sessoesParaExportar.length} turmas)`,
+      gerar: async () => gerarBriefingConsolidadoPdf(await api.obterSessoesBriefingCompletas(ids)),
+      titulo: `Briefing Consolidado (${ids.length} turmas)`,
     });
   };
 
   // Estatísticas da sessão ativa
   const participantes = sessaoAtiva?.participantes || [];
-  const totalAssinados = participantes.filter((p) => !!p.assinatura_digital).length;
+  const totalAssinados = participantes.filter(api.participanteAssinou).length;
   const todosAssinaram = participantes.length > 0 && totalAssinados === participantes.length;
 
   return (
@@ -363,7 +380,9 @@ export default function PortariaBriefing({ user, onNavigate }: Props) {
               <button
                 type="button"
                 onClick={() => setPdfPreview({
-                  gerar: () => gerarBriefingPdf(sessaoAtiva),
+                  gerar: async () => gerarBriefingPdf(
+                    sessaoAtiva.semAssinaturas ? ((await api.obterSessaoBriefing(sessaoAtiva.id)) ?? sessaoAtiva) : sessaoAtiva,
+                  ),
                   titulo: `Lista de Presença Briefing - ${sessaoAtiva.tema_treinamento || sessaoAtiva.data}`,
                 })}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
@@ -467,7 +486,7 @@ export default function PortariaBriefing({ user, onNavigate }: Props) {
                 const isSelected = sessaoAtiva?.id === s.id;
                 const isChecked = sessoesSelecionadasIds.includes(s.id);
                 const parts = s.participantes || [];
-                const ass = parts.filter((p) => !!p.assinatura_digital).length;
+                const ass = parts.filter(api.participanteAssinou).length;
                 const concl = parts.length > 0 && ass === parts.length;
 
                 return (
@@ -616,7 +635,7 @@ export default function PortariaBriefing({ user, onNavigate }: Props) {
                   {/* Celular/tablet em pé: um cartão por participante, botão de assinar grande */}
                   <ul className="space-y-2.5 md:hidden">
                     {participantes.map((p) => (
-                      <li key={p.id} className={`rounded-xl border p-3.5 ${p.assinatura_digital ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-900 dark:bg-emerald-950/20' : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'}`}>
+                      <li key={p.id} className={`rounded-xl border p-3.5 ${api.participanteAssinou(p) ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-900 dark:bg-emerald-950/20' : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'}`}>
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{p.nome}</p>
@@ -637,12 +656,16 @@ export default function PortariaBriefing({ user, onNavigate }: Props) {
                           )}
                         </div>
                         <div className="mt-3">
-                          {p.assinatura_digital ? (
+                          {api.participanteAssinou(p) ? (
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                                 <Check className="h-3.5 w-3.5" /> Assinada
                               </span>
-                              <img src={p.assinatura_digital} alt={`Assinatura de ${p.nome}`} className="h-10 max-w-[160px] rounded border border-slate-200 bg-white object-contain dark:border-slate-700" />
+                              {p.assinatura_digital ? (
+                                <img src={p.assinatura_digital} alt={`Assinatura de ${p.nome}`} className="h-10 max-w-[160px] rounded border border-slate-200 bg-white object-contain dark:border-slate-700" />
+                              ) : (
+                                <span className="h-10 w-[120px] animate-pulse rounded border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800" aria-hidden="true" />
+                              )}
                               {podeEditarSessao && (
                                 <button type="button" onClick={() => coletarAssinatura(p)} className="min-h-9 px-1 text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400">
                                   Alterar
@@ -691,7 +714,7 @@ export default function PortariaBriefing({ user, onNavigate }: Props) {
                               {p.funcao || '-'}
                             </td>
                             <td className="px-3.5 py-3 text-center">
-                              {p.assinatura_digital ? (
+                              {api.participanteAssinou(p) ? (
                                 <div className="inline-flex items-center gap-1.5">
                                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md dark:bg-emerald-950/50 dark:text-emerald-400">
                                     <Check className="h-3 w-3" /> Assinada

@@ -2271,7 +2271,10 @@ export interface PortBriefingParticipante {
   nome: string;
   cpf: string;
   funcao: string;
-  assinatura_digital: string | null;
+  /** Imagem (PNG base64). Ausente na lista de turmas: lá vale `assinado`. */
+  assinatura_digital?: string | null;
+  /** Coluna gerada no banco: tem assinatura. Use `participanteAssinou(p)`. */
+  assinado?: boolean | null;
   hora_assinatura?: string | null;
   status_assinatura?: 'PENDENTE' | 'ASSINADA';
   validade_dias: number;
@@ -2298,6 +2301,8 @@ export interface PortBriefingSessao {
   excluido_em?: string | null;
   excluido_por?: string | null;
   participantes?: PortBriefingParticipante[];
+  /** Veio da lista de turmas: participantes sem a imagem da assinatura. */
+  semAssinaturas?: boolean;
 }
 
 // 6. Materiais de Segurança Patrimonial & Passagem de Plantão (FRM.SGP-0010)

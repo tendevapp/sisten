@@ -1332,7 +1332,8 @@ export async function criarSessaoBriefingParaOcorrencia(params: {
       });
     }
 
-    return await obterSessaoBriefing(novaSessao.id);
+    // Sem rede a releitura pode não achar a sessão recém-enfileirada: ela existe, só não subiu.
+    return (await obterSessaoBriefing(novaSessao.id)) ?? novaSessao;
   } catch (err) {
     console.error('Erro ao criar sessão de briefing para ocorrência:', err);
     return null;
@@ -1359,19 +1360,32 @@ export async function sincronizarComBriefingSeguranca(params: {
 // 5. BRIEFING DE SEGURANÇA & LISTA DE PRESENÇA (FRM.SGP-0013)
 // =====================================================================
 
+/**
+ * Participante da lista de turmas sem a imagem da assinatura (PNG base64,
+ * ~55 KB cada): `assinado` é coluna gerada no banco. A imagem vem só na turma
+ * aberta (`obterSessaoBriefing`) e nos PDFs.
+ */
+const COLUNAS_PARTICIPANTE_LISTA =
+  'id, sessao_id, data, empresa, nome, cpf, funcao, validade_dias, created_at, excluido_em, excluido_por, assinado';
+
+/** Assinou? Vale para o participante completo e para o da lista (sem a imagem). */
+export function participanteAssinou(p: Pick<PortBriefingParticipante, 'assinatura_digital' | 'assinado'>): boolean {
+  return !!p.assinatura_digital || !!p.assinado;
+}
+
 export async function listarSessoesBriefing(filtros?: {
   status?: PortBriefingStatus | 'TODOS';
   tipo?: PortBriefingTipo | 'TODOS';
   dataInicio?: string;
   dataFim?: string;
   incluirExcluidos?: boolean;
+  /** Traz a imagem das assinaturas (PDF). Sem isto a lista vem leve, com `assinado`. */
+  comAssinaturas?: boolean;
 }): Promise<PortBriefingSessao[]> {
+  const colunasParticipante = filtros?.comAssinaturas ? '*' : COLUNAS_PARTICIPANTE_LISTA;
   let query = supabase
     .from('port_briefing_sessoes')
-    .select(`
-      *,
-      participantes:port_briefing_participantes (*)
-    `)
+    .select(`*, participantes:port_briefing_participantes (${colunasParticipante})`)
     .order('data', { ascending: false })
     .order('created_at', { ascending: false });
 
@@ -1396,7 +1410,21 @@ export async function listarSessoesBriefing(filtros?: {
   return (data || []).map((s: any) => ({
     ...s,
     participantes: semExcluidos(s.participantes, filtros?.incluirExcluidos),
+    ...(filtros?.comAssinaturas ? {} : { semAssinaturas: true }),
   })) as PortBriefingSessao[];
+}
+
+/** Turmas completas (com a imagem das assinaturas) para o PDF consolidado. */
+export async function obterSessoesBriefingCompletas(ids: string[]): Promise<PortBriefingSessao[]> {
+  if (ids.length === 0) return [];
+  const { data, error } = await supabase
+    .from('port_briefing_sessoes')
+    .select('*, participantes:port_briefing_participantes (*)')
+    .in('id', ids)
+    .order('data', { ascending: false })
+    .order('created_at', { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data || []).map((s: any) => ({ ...s, participantes: semExcluidos(s.participantes) })) as PortBriefingSessao[];
 }
 
 export async function obterSessaoBriefing(id: string, incluirExcluidos = false): Promise<PortBriefingSessao | null> {
@@ -1576,7 +1604,7 @@ export async function checarStatusBriefingCpf(
 
   const { data, error } = await supabase
     .from('port_briefing_participantes')
-    .select('*')
+    .select(COLUNAS_PARTICIPANTE_LISTA)
     .eq('cpf', cpf)
     .is('excluido_em', null)
     .order('data', { ascending: false })

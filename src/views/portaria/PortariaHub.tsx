@@ -168,7 +168,7 @@ export default function PortariaHub({ user, onNavigate, initialTab = 'visao_gera
           pode.transportes ? api.listarTransportes({ dataInicio: inicio, dataFim: fim }) : Promise.resolve([]),
           pode.equipamentos ? api.listarEquipamentos({ dataInicio: inicio, dataFim: fim }) : Promise.resolve([]),
           pode.carretas ? api.listarCarretas({ dataInicio: inicio, dataFim: fim }) : Promise.resolve([]),
-          pode.briefing ? api.listarSessoesBriefing({ dataInicio: inicio, dataFim: fim }) : Promise.resolve([]),
+          pode.briefing ? api.listarSessoesBriefing({ dataInicio: inicio, dataFim: fim, comAssinaturas: true }) : Promise.resolve([]),
           pode.alcoolemia ? api.listarTestesAlcoolemia({ dataInicio: inicio, dataFim: fim }) : Promise.resolve([]),
         ]);
 

@@ -4105,6 +4105,7 @@ export type Database = {
       }
       port_briefing_participantes: {
         Row: {
+          assinado: boolean | null
           assinatura_digital: string | null
           cpf: string
           created_at: string
@@ -4119,6 +4120,7 @@ export type Database = {
           validade_dias: number
         }
         Insert: {
+          assinado?: never
           assinatura_digital?: string | null
           cpf: string
           created_at?: string
@@ -4133,6 +4135,7 @@ export type Database = {
           validade_dias?: number
         }
         Update: {
+          assinado?: never
           assinatura_digital?: string | null
           cpf?: string
           created_at?: string
