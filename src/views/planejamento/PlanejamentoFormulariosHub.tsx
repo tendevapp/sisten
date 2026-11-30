@@ -22,7 +22,7 @@ interface Props {
 const FORMULARIOS_PLANEJAMENTO: { id: string; codigo: string; titulo: string; desc: string; path: string; icon: LucideIcon }[] = [
   {
     id: 'form_planejamento_kaizen',
-    codigo: 'FRM.ENG-0017',
+    codigo: 'FRM.PLN-0021',
     titulo: 'Aqui TEN Melhoria! (Kaizen)',
     desc: 'Registre um desperdício ou problema, a causa, a melhoria implantada e o resultado, com fotos.',
     path: '/formularios/planejamento-kaizen',

@@ -2,7 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Formulários › Planejamento — Aqui TEN Melhoria! (Kaizen, FRM.ENG-0017).
+ * Formulários › Planejamento — Aqui TEN Melhoria! (Kaizen, FRM.PLN-0021).
  *
  * Código KZN-DDMMYY-NN com índice reiniciado por mês, gerado pelo trigger
  * `plan_kaizen_antes_gravar` no banco — assim o registro que entra pela fila

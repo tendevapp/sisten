@@ -2,7 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Formulários › Planejamento › Aqui TEN Melhoria! (Kaizen, FRM.ENG-0017).
+ * Formulários › Planejamento › Aqui TEN Melhoria! (Kaizen, FRM.PLN-0021).
  * Aba "Novo Kaizen" para lançar e aba "Registros" com todos os Kaizens —
  * todos veem, só autor/admin altera, e o Responsável pelo Setor valida.
  */
@@ -112,7 +112,7 @@ export default function AquiTenMelhoriaView({ user, onNavigate }: Props) {
           <div className="min-w-0">
             <h1 className="font-display text-xl font-bold text-slate-900 dark:text-slate-50 sm:text-2xl">Aqui TEN Melhoria!</h1>
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Kaizen · FRM.ENG-0017 — viu um desperdício e tem a solução? Registre aqui, com fotos.
+              Kaizen · FRM.PLN-0021 — viu um desperdício e tem a solução? Registre aqui, com fotos.
             </p>
           </div>
         </div>

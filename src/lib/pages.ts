@@ -341,7 +341,7 @@ export const FORMULARIOS_DETALHADOS: FormularioDef[] = [
     id: 'form_planejamento_kaizen',
     grupoId: 'planejamento',
     label: 'Aqui TEN Melhoria! (Kaizen)',
-    codigo: 'FRM.ENG-0017',
+    codigo: 'FRM.PLN-0021',
     descricao: 'Desperdício ou problema, causa, melhoria implantada e resultado obtido, com fotos',
     path: '/formularios/planejamento-kaizen',
     defaultRoles: ['admin'],

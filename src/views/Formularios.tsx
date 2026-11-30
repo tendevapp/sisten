@@ -197,7 +197,7 @@ const MODULOS: ModuloFormulario[] = [
     corIcone: 'bg-gradient-to-br from-blue-500 to-blue-700 text-white shadow-blue-500/20 shadow-lg',
     corBordaHover: 'hover:border-blue-500/50 hover:shadow-blue-500/10',
     itensResumo: [
-      'Aqui TEN Melhoria! — Kaizen (FRM.ENG-0017)',
+      'Aqui TEN Melhoria! — Kaizen (FRM.PLN-0021)',
       'Fotos do problema, da melhoria e do resultado',
       'Validação do Responsável pelo Setor',
     ],

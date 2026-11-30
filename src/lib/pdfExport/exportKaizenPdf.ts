@@ -2,7 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * PDF de um Kaizen — Aqui TEN Melhoria! (FRM.ENG-0017), na ordem do
+ * PDF de um Kaizen — Aqui TEN Melhoria! (FRM.PLN-0021), na ordem do
  * formulário em papel: identificação, impactos, os quatro blocos (cada um
  * com as suas fotos logo abaixo do texto), o rodapé do Responsável pelo
  * Setor e as assinaturas. Fotos reduzidas à grade (ver `fotosPdf.ts`).
@@ -20,7 +20,7 @@ import {
 
 export type { PdfGerado };
 
-const FORM_CODE = 'FRM.ENG-0017';
+const FORM_CODE = 'FRM.PLN-0021';
 const LARGURA = PAGE_WIDTH - MARGIN * 2;
 const BRANCO = rgb(1, 1, 1);
 
