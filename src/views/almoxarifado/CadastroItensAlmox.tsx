@@ -137,7 +137,7 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
   const toast = useToast();
 
   const [dadosCompletos, setDadosCompletos] = useState<DadosCatalogoCompleto | null>(null);
-  
+
   // Inicialização síncrona imediata a partir do armazenamento local para abertura com zero delay
   const [itens, setItens] = useState<ItemConsumivelZl0024[]>(() => {
     try {
@@ -1107,12 +1107,12 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
     // Os botões dizem o que fazem — no confirm nativo era preciso explicar
     // "(OK = voltar · Cancelar = abrir)" dentro do texto.
     if (faltando.length > 0
-        && await confirmar({
-          titulo: 'Etiqueta incompleta',
-          mensagem: `Esta etiqueta está sem ${faltando.join(', ')}.\nQuer preencher antes de abrir o PDF?`,
-          confirmarLabel: 'Voltar e preencher',
-          cancelarLabel: 'Abrir assim mesmo',
-        })) {
+      && await confirmar({
+        titulo: 'Etiqueta incompleta',
+        mensagem: `Esta etiqueta está sem ${faltando.join(', ')}.\nQuer preencher antes de abrir o PDF?`,
+        confirmarLabel: 'Voltar e preencher',
+        cancelarLabel: 'Abrir assim mesmo',
+      })) {
       return;
     }
     abrirPreviewEtiquetas([comFoto]);
@@ -1337,7 +1337,7 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
       const r = await prepararContagemDoMaterial(item.codigo_sap, user, estoque, giro, () => montadoRef.current);
       if (r.tipo === 'cancelado') return;
       if (!montadoRef.current) {
-        if (r.tipo === 'pronto' && r.criado) void desfazerAtalhoSemContagem(r.criado, user).catch(() => {});
+        if (r.tipo === 'pronto' && r.criado) void desfazerAtalhoSemContagem(r.criado, user).catch(() => { });
         return;
       }
       if (r.tipo === 'fora_zl0024') {
@@ -1675,120 +1675,119 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
               </p>
             )}
 
-          {/* Dropdown de Sugestões em Tempo Real */}
-          {sugestoesAbertas && termoAdicionar.trim().length > 0 && (
-            <div
-              className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border sm:absolute sm:left-0 sm:right-0 sm:top-full sm:z-40 sm:mt-1.5 sm:max-h-80 sm:flex-none sm:shadow-xl animate-fade-in"
-              style={{ borderColor: 'var(--hairline)', background: 'var(--surface-card)' }}
-            >
-              <div className="p-2 border-b text-[11px] font-bold flex items-center justify-between" style={{ borderColor: 'var(--hairline)', color: 'var(--ink-muted)' }}>
-                <span>Resultados na base SAP / Estoque ({sugestoesAdicionar.length})</span>
-                <span className="hidden text-[10px] sm:inline">Clique para selecionar e tirar a foto</span>
-              </div>
-
-              {sugestoesAdicionar.length === 0 ? (
-                <div className="p-4 text-center">
-                  <p className="text-xs text-slate-500">Nenhum material encontrado com "{termoAdicionar}".</p>
-                  <button
-                    type="button"
-                    onClick={() => handleAbrirModalSap(termoAdicionar)}
-                    className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-600 text-white hover:bg-amber-700 cursor-pointer transition"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Pesquisar "{termoAdicionar}" no Catálogo SAP Oficial
-                  </button>
+            {/* Dropdown de Sugestões em Tempo Real */}
+            {sugestoesAbertas && termoAdicionar.trim().length > 0 && (
+              <div
+                className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border sm:absolute sm:left-0 sm:right-0 sm:top-full sm:z-40 sm:mt-1.5 sm:max-h-80 sm:flex-none sm:shadow-xl animate-fade-in"
+                style={{ borderColor: 'var(--hairline)', background: 'var(--surface-card)' }}
+              >
+                <div className="p-2 border-b text-[11px] font-bold flex items-center justify-between" style={{ borderColor: 'var(--hairline)', color: 'var(--ink-muted)' }}>
+                  <span>Resultados na base SAP / Estoque ({sugestoesAdicionar.length})</span>
+                  <span className="hidden text-[10px] sm:inline">Clique para selecionar e tirar a foto</span>
                 </div>
-              ) : (
-                <div className="divide-y" style={{ borderColor: 'var(--hairline)' }}>
-                  {sugestoesAdicionar.map((candidato) => (
-                    <div
-                      key={candidato.codigo_sap}
-                      onClick={() => handleSelecionarCandidato(candidato)}
-                      className="p-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer transition flex items-center justify-between gap-3 group"
-                    >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        {candidato.url_foto ? (
-                          <img
-                            src={candidato.url_foto}
-                            alt=""
-                            className="h-10 w-10 shrink-0 rounded-lg object-cover border"
-                            style={{ borderColor: 'var(--hairline)' }}
-                          />
-                        ) : (
-                          <div className="h-10 w-10 shrink-0 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500">
-                            <Camera className="h-4 w-4" />
-                          </div>
-                        )}
 
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-mono text-xs font-bold text-amber-700 dark:text-amber-400">
-                              {candidato.codigo_sap}
-                            </span>
-                            <span className="text-xs font-bold truncate block" style={{ color: 'var(--ink-primary)' }}>
-                              {candidato.descricao}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-2 text-[10px] text-slate-500 mt-0.5 flex-wrap">
-                            <span>{candidato.grp_mercad} - {candidato.grupo_mercadorias || 'Geral'}</span>
-                            {candidato.classificacao_nivel2 && (
-                              <span>• {candidato.classificacao_nivel2}</span>
-                            )}
-                            <span>• Saldo ZL0024: <strong>{formatarSaldo(candidato.saldo_total)} {candidato.umb}</strong></span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="shrink-0 flex items-center gap-2">
-                        {candidato.tem_foto ? (
-                          <span
-                            className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded ${
-                              candidato.origem_foto === 'book_epi'
-                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                                : 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
-                            }`}
-                          >
-                            {candidato.origem_foto === 'book_epi' ? (
-                              <>
-                                <ShieldCheck className="h-3 w-3" />
-                                Book de EPIs
-                              </>
-                            ) : (
-                              <>
-                                <Check className="h-3 w-3" />
-                                Com Foto
-                              </>
-                            )}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-                            <Camera className="h-3 w-3" />
-                            Cadastrar Foto
-                          </span>
-                        )}
-                        <ChevronRight className="h-4 w-4 text-slate-500 group-hover:translate-x-0.5 transition" />
-                      </div>
-                    </div>
-                  ))}
-
-                  <div className="p-2.5 bg-slate-50 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-1.5">
-                    <span className="text-[11px] text-slate-500">
-                      Não encontrou o que procurava na base local?
-                    </span>
+                {sugestoesAdicionar.length === 0 ? (
+                  <div className="p-4 text-center">
+                    <p className="text-xs text-slate-500">Nenhum material encontrado com "{termoAdicionar}".</p>
                     <button
                       type="button"
                       onClick={() => handleAbrirModalSap(termoAdicionar)}
-                      className="text-xs font-bold text-amber-700 dark:text-amber-400 hover:underline flex items-center gap-1 cursor-pointer"
+                      className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-600 text-white hover:bg-amber-700 cursor-pointer transition"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      Pesquisar no catálogo SAP com "{termoAdicionar}"
+                      Pesquisar "{termoAdicionar}" no Catálogo SAP Oficial
                     </button>
                   </div>
-                </div>
-              )}
-            </div>
-          )}
+                ) : (
+                  <div className="divide-y" style={{ borderColor: 'var(--hairline)' }}>
+                    {sugestoesAdicionar.map((candidato) => (
+                      <div
+                        key={candidato.codigo_sap}
+                        onClick={() => handleSelecionarCandidato(candidato)}
+                        className="p-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer transition flex items-center justify-between gap-3 group"
+                      >
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          {candidato.url_foto ? (
+                            <img
+                              src={candidato.url_foto}
+                              alt=""
+                              className="h-10 w-10 shrink-0 rounded-lg object-cover border"
+                              style={{ borderColor: 'var(--hairline)' }}
+                            />
+                          ) : (
+                            <div className="h-10 w-10 shrink-0 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500">
+                              <Camera className="h-4 w-4" />
+                            </div>
+                          )}
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-mono text-xs font-bold text-amber-700 dark:text-amber-400">
+                                {candidato.codigo_sap}
+                              </span>
+                              <span className="text-xs font-bold truncate block" style={{ color: 'var(--ink-primary)' }}>
+                                {candidato.descricao}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2 text-[10px] text-slate-500 mt-0.5 flex-wrap">
+                              <span>{candidato.grp_mercad} - {candidato.grupo_mercadorias || 'Geral'}</span>
+                              {candidato.classificacao_nivel2 && (
+                                <span>• {candidato.classificacao_nivel2}</span>
+                              )}
+                              <span>• Saldo ZL0024: <strong>{formatarSaldo(candidato.saldo_total)} {candidato.umb}</strong></span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 flex items-center gap-2">
+                          {candidato.tem_foto ? (
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded ${candidato.origem_foto === 'book_epi'
+                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                                  : 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                                }`}
+                            >
+                              {candidato.origem_foto === 'book_epi' ? (
+                                <>
+                                  <ShieldCheck className="h-3 w-3" />
+                                  Book de EPIs
+                                </>
+                              ) : (
+                                <>
+                                  <Check className="h-3 w-3" />
+                                  Com Foto
+                                </>
+                              )}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                              <Camera className="h-3 w-3" />
+                              Cadastrar Foto
+                            </span>
+                          )}
+                          <ChevronRight className="h-4 w-4 text-slate-500 group-hover:translate-x-0.5 transition" />
+                        </div>
+                      </div>
+                    ))}
+
+                    <div className="p-2.5 bg-slate-50 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="text-[11px] text-slate-500">
+                        Não encontrou o que procurava na base local?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleAbrirModalSap(termoAdicionar)}
+                        className="text-xs font-bold text-amber-700 dark:text-amber-400 hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Pesquisar no catálogo SAP com "{termoAdicionar}"
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1828,69 +1827,65 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
           </div>
 
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-          {/* Filtros rápidos do catálogo */}
-          <div className="flex min-w-0 flex-1 xl:flex-none items-center gap-1 overflow-x-auto no-scrollbar rounded-lg border p-1" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-raised)' }}>
-            {([
-              { valor: 'todos', rotulo: 'Todos', n: itens.length, ativo: 'bg-amber-600', icone: null },
-              { valor: 'com_foto', rotulo: 'Com foto', n: kpis.comFoto, ativo: 'bg-emerald-600', icone: Check },
-              { valor: 'com_localizacao', rotulo: 'Com localização', n: kpis.comLocalizacao, ativo: 'bg-sky-600', icone: MapPin },
-              { valor: 'sem_foto', rotulo: 'Sem foto', n: kpis.semFoto, ativo: 'bg-amber-600', icone: Camera },
-              { valor: 'sem_etiqueta', rotulo: 'Sem etiqueta', n: kpis.total - kpis.etiquetaImpressa, ativo: 'bg-rose-600', icone: Printer },
-              { valor: 'baixa_pendente', rotulo: 'Baixa pendente', n: kpis.baixaPendente, ativo: 'bg-orange-600', icone: AlertTriangle },
-            ] as const).map(({ valor, rotulo, n, ativo, icone: Icone }) => (
+            {/* Filtros rápidos do catálogo */}
+            <div className="flex min-w-0 flex-1 xl:flex-none items-center gap-1 overflow-x-auto no-scrollbar rounded-lg border p-1" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-raised)' }}>
+              {([
+                { valor: 'todos', rotulo: 'Todos', n: itens.length, ativo: 'bg-amber-600', icone: null },
+                { valor: 'com_foto', rotulo: 'Com foto', n: kpis.comFoto, ativo: 'bg-emerald-600', icone: Check },
+                { valor: 'com_localizacao', rotulo: 'Com localização', n: kpis.comLocalizacao, ativo: 'bg-sky-600', icone: MapPin },
+                { valor: 'sem_foto', rotulo: 'Sem foto', n: kpis.semFoto, ativo: 'bg-amber-600', icone: Camera },
+                { valor: 'sem_etiqueta', rotulo: 'Sem etiqueta', n: kpis.total - kpis.etiquetaImpressa, ativo: 'bg-rose-600', icone: Printer },
+                { valor: 'baixa_pendente', rotulo: 'Baixa pendente', n: kpis.baixaPendente, ativo: 'bg-orange-600', icone: AlertTriangle },
+              ] as const).map(({ valor, rotulo, n, ativo, icone: Icone }) => (
+                <button
+                  key={valor}
+                  type="button"
+                  onClick={() => setFiltroRapido(valor)}
+                  aria-pressed={filtroRapido === valor}
+                  title={valor === 'baixa_pendente'
+                    ? 'Itens com Requisição no Balcão ou Solicitação Extraordinária ainda sem baixa no SAP — a contagem vai divergir da ZL0024'
+                    : undefined}
+                  className={`shrink-0 whitespace-nowrap px-2.5 py-1.5 sm:py-1 text-xs font-bold rounded-md transition cursor-pointer flex items-center gap-1 ${filtroRapido === valor ? `${ativo} text-white shadow-xs` : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                >
+                  {Icone && <Icone className="h-3 w-3" />}
+                  {rotulo} <span className="tabular-nums opacity-80">{n}</span>
+                </button>
+              ))}
+              {/* Jovens combina com as outras pílulas (ex.: Jovens + Sem foto) */}
+              <span className="mx-0.5 h-4 w-px shrink-0" style={{ background: 'var(--hairline)' }} aria-hidden />
               <button
-                key={valor}
                 type="button"
-                onClick={() => setFiltroRapido(valor)}
-                aria-pressed={filtroRapido === valor}
-                title={valor === 'baixa_pendente'
-                  ? 'Itens com Requisição no Balcão ou Solicitação Extraordinária ainda sem baixa no SAP — a contagem vai divergir da ZL0024'
-                  : undefined}
-                className={`shrink-0 whitespace-nowrap px-2.5 py-1.5 sm:py-1 text-xs font-bold rounded-md transition cursor-pointer flex items-center gap-1 ${
-                  filtroRapido === valor ? `${ativo} text-white shadow-xs` : 'text-slate-600 dark:text-slate-300'
-                }`}
+                onClick={() => setFiltroJovens(v => (v === 'off' ? 'todos' : 'off'))}
+                aria-pressed={filtroJovens !== 'off'}
+                title="Só os itens que os Jovens Aprendizes cadastraram, alteraram, etiquetaram ou contaram"
+                className={`shrink-0 whitespace-nowrap px-2.5 py-1.5 sm:py-1 text-xs font-bold rounded-md transition cursor-pointer flex items-center gap-1 ${filtroJovens !== 'off' ? 'bg-violet-600 text-white shadow-xs' : 'text-slate-600 dark:text-slate-300'
+                  }`}
               >
-                {Icone && <Icone className="h-3 w-3" />}
-                {rotulo} <span className="tabular-nums opacity-80">{n}</span>
+                <GraduationCap className="h-3 w-3" />
+                Jovens <span className="tabular-nums opacity-80">{erroJovens ? '—' : totalItensJovens}</span>
               </button>
-            ))}
-            {/* Jovens combina com as outras pílulas (ex.: Jovens + Sem foto) */}
-            <span className="mx-0.5 h-4 w-px shrink-0" style={{ background: 'var(--hairline)' }} aria-hidden />
-            <button
-              type="button"
-              onClick={() => setFiltroJovens(v => (v === 'off' ? 'todos' : 'off'))}
-              aria-pressed={filtroJovens !== 'off'}
-              title="Só os itens que os Jovens Aprendizes cadastraram, alteraram, etiquetaram ou contaram"
-              className={`shrink-0 whitespace-nowrap px-2.5 py-1.5 sm:py-1 text-xs font-bold rounded-md transition cursor-pointer flex items-center gap-1 ${
-                filtroJovens !== 'off' ? 'bg-violet-600 text-white shadow-xs' : 'text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              <GraduationCap className="h-3 w-3" />
-              Jovens <span className="tabular-nums opacity-80">{erroJovens ? '—' : totalItensJovens}</span>
-            </button>
-          </div>
+            </div>
 
-          {/* Alternância Cards vs Tabela — no celular, só cartões */}
-          <div className="hidden sm:flex shrink-0 items-center gap-1 rounded-lg border p-1" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-raised)' }}>
-            <button
-              type="button"
-              onClick={() => setModoVis('cards')}
-              className={`px-2 py-1 text-xs font-bold rounded-md transition cursor-pointer ${
-                modoVis === 'cards' ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900' : 'text-slate-500'
-              }`}
-            >
-              Cards
-            </button>
-            <button
-              type="button"
-              onClick={() => setModoVis('tabela')}
-              className={`px-2 py-1 text-xs font-bold rounded-md transition cursor-pointer ${
-                modoVis === 'tabela' ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900' : 'text-slate-500'
-              }`}
-            >
-              Tabela
-            </button>
-          </div>
+            {/* Alternância Cards vs Tabela — no celular, só cartões */}
+            <div className="hidden sm:flex shrink-0 items-center gap-1 rounded-lg border p-1" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-raised)' }}>
+              <button
+                type="button"
+                onClick={() => setModoVis('cards')}
+                className={`px-2 py-1 text-xs font-bold rounded-md transition cursor-pointer ${modoVis === 'cards' ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900' : 'text-slate-500'
+                  }`}
+              >
+                Cards
+              </button>
+              <button
+                type="button"
+                onClick={() => setModoVis('tabela')}
+                className={`px-2 py-1 text-xs font-bold rounded-md transition cursor-pointer ${modoVis === 'tabela' ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900' : 'text-slate-500'
+                  }`}
+              >
+                Tabela
+              </button>
+            </div>
           </div>
         </div>
 
@@ -3080,11 +3075,10 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
                             <div className="shrink-0 flex items-center gap-2">
                               {cand.tem_foto ? (
                                 <span
-                                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded ${
-                                    cand.origem_foto === 'book_epi'
+                                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded ${cand.origem_foto === 'book_epi'
                                       ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
                                       : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                                  }`}
+                                    }`}
                                 >
                                   {cand.origem_foto === 'book_epi' ? (
                                     <>
