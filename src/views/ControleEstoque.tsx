@@ -15,7 +15,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertCircle, BookOpen, Download, LayoutDashboard, RefreshCw, Scale, Settings2, TrendingUp, ClipboardCheck,
+  AlertCircle, BookOpen, Download, Gauge, LayoutDashboard, RefreshCw, Scale, Settings2, TrendingUp, ClipboardCheck,
 } from 'lucide-react';
 import { localDb } from '../db/localDb';
 import type { ControleEstoqueConfig, ControleEstoqueItem, EstoqueReposicao, Profile } from '../types';
@@ -39,14 +39,16 @@ import ControleEstoqueFiltros, {
 import ControleEstoqueDossie from '../components/almoxarifado/controleEstoque/ControleEstoqueDossie';
 import ControleEstoqueDetalhe from '../components/almoxarifado/controleEstoque/ControleEstoqueDetalhe';
 import ControleEstoqueParametrosModal from '../components/almoxarifado/controleEstoque/ControleEstoqueParametrosModal';
+import ControleEstoqueAutonomia from '../components/almoxarifado/controleEstoque/autonomia/ControleEstoqueAutonomia';
 import EstoqueMinimoPanel from '../components/almoxarifado/EstoqueMinimoPanel';
 import { TableEmpty } from '../components/ui/DataTable';
 
-export type AbaControleEstoque = 'geral' | 'sisten' | 'fluxo' | 'dossie';
+export type AbaControleEstoque = 'geral' | 'autonomia' | 'sisten' | 'fluxo' | 'dossie';
 type Aba = AbaControleEstoque;
 
 const ABAS: { id: Aba; rotulo: string; icone: typeof LayoutDashboard; pergunta: string }[] = [
   { id: 'geral', rotulo: 'Visão geral', icone: LayoutDashboard, pergunta: 'Como está o estoque frente à faixa mínima e máxima?' },
+  { id: 'autonomia', rotulo: 'Autonomia', icone: Gauge, pergunta: 'Por quanto tempo o estoque dura, onde o consumo está acelerando e quanto falta para os tramos restantes?' },
   { id: 'dossie', rotulo: 'Dossiê', icone: BookOpen, pergunta: 'Qual é a história de cada material: estoque, faixa, RM, pedido e chegada?' },
   { id: 'sisten', rotulo: 'Mínimo SISTEN', icone: ClipboardCheck, pergunta: 'O que o método estatístico do SISTEN recomenda para os mesmos materiais?' },
   { id: 'fluxo', rotulo: 'Entradas x saídas', icone: TrendingUp, pergunta: 'O que entrou e o que foi consumido, mês a mês?' },
@@ -320,6 +322,16 @@ export default function ControleEstoque({ user, abaInicial = 'geral' }: Props) {
           {aba === 'geral' && (linhas.length > 0
             ? <ControleEstoqueResumo linhas={linhas} />
             : !loading && <TableEmpty icon={Scale} title="Nenhum material neste recorte" hint="Ajuste ou limpe os filtros." />)}
+
+          {aba === 'autonomia' && !loading && (
+            <ControleEstoqueAutonomia
+              linhas={linhas}
+              itens={itens}
+              podeEditar={podeEditar}
+              ultimaDataMb51={frescor.ultimoMovimento}
+              onAbrirControle={setDetalhe}
+            />
+          )}
 
           {aba === 'sisten' && (
             <EstoqueMinimoPanel
