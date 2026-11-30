@@ -248,6 +248,13 @@ const normalizeCode = (c: any): string => {
   return stripped.length > 0 ? stripped : (s.length > 0 ? '0' : '');
 };
 
+const alertLevel = (alerta: string): 'critico' | 'atencao' | 'monitorar' | 'ok' => {
+  if (alerta.includes('⚠️') || alerta.toLowerCase().includes('crítico')) return 'critico';
+  if (alerta.includes('⚡') || alerta.toLowerCase().includes('atraso')) return 'atencao';
+  if (alerta.includes('📋') || alerta.toLowerCase().includes('pendente')) return 'monitorar';
+  return 'ok';
+};
+
 // Monta a ficha do fornecedor com quem o PO foi fechado. Nome e código vêm do
 // próprio pedido (não do histórico do material) e o contato é resolvido no
 // cadastro local, tolerando diferença de zeros à esquerda no código.
@@ -2616,13 +2623,6 @@ export default function Compras({ user, onNavigate, poFilterInicial }: ComprasPr
     XLSX.writeFile(wb, `itens_sem_po_comprador${withSuppliers ? '_com_fornecedores' : ''}_${timestamp}.xlsx`);
   };
 
-  const alertLevel = (alerta: string): 'critico' | 'atencao' | 'monitorar' | 'ok' => {
-    if (alerta.includes('⚠️') || alerta.toLowerCase().includes('crítico')) return 'critico';
-    if (alerta.includes('⚡') || alerta.toLowerCase().includes('atraso')) return 'atencao';
-    if (alerta.includes('📋') || alerta.toLowerCase().includes('pendente')) return 'monitorar';
-    return 'ok';
-  };
-
   const ALERT_STYLE: Record<string, { chip: string; border: string; bg: string; text: string }> = {
     critico: {
       chip: 'bg-rose-100 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400 border border-rose-250 dark:border-rose-900/50',
@@ -2998,124 +2998,124 @@ export default function Compras({ user, onNavigate, poFilterInicial }: ComprasPr
     const cf = (desktop: string, celular = 'w-full') => (painel ? celular : desktop);
     return (
       <>
-              <MultiSelectFilter
-                label="RM"
-                icon={FileText}
-                allLabel="Todas"
-                options={rmOptions}
-                selected={rmFilter}
-                onChange={setRmFilter}
-                className={cf('shrink-0 w-[150px] lg:w-auto lg:min-w-[150px]')}
-              />
-              <MultiSelectFilter
-                label="PO"
-                icon={Tag}
-                allLabel="Todos"
-                options={poOptions}
-                selected={numPoFilter}
-                onChange={setNumPoFilter}
-                className={cf('shrink-0 w-[150px] lg:w-auto lg:min-w-[150px]')}
-              />
-              <MultiSelectFilter
-                label="Comprador"
-                icon={User}
-                options={buyerOptions}
-                selected={buyerFilter}
-                onChange={setBuyerFilter}
-                renderOption={g => `Grupo ${g}`}
-                className={cf('shrink-0 w-[140px] lg:w-auto lg:min-w-[140px]')}
-              />
-              <MultiSelectFilter
-                label="Situação"
-                icon={Filter}
-                options={statusOptions}
-                selected={statusFilter}
-                onChange={setStatusFilter}
-                className={cf('shrink-0 w-[140px] lg:w-auto lg:min-w-[140px]')}
-              />
-              <MultiSelectFilter
-                label="Status"
-                icon={List}
-                options={itemStatusOptions}
-                selected={itemStatusFilter}
-                onChange={setItemStatusFilter}
-                searchable={false}
-                className={cf('shrink-0 w-[140px] lg:w-auto lg:min-w-[140px]')}
-              />
-              {/* Comprado = PO emitido no SAP, número de compra do ML ou status "Comprado". */}
-              <div className={cf('relative shrink-0 w-[170px] lg:w-auto lg:min-w-[170px]', 'relative w-full')}>
-                <PackageCheck className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500 pointer-events-none" />
-                <select
-                  value={compradoFilter}
-                  onChange={(e) => setCompradoFilter(e.target.value as typeof compradoFilter)}
-                  aria-label="Filtrar por comprado ou não comprado"
-                  title="Comprado: item com PO emitido no SAP, com número de compra do Mercado Livre ou com status Comprado"
-                  className="w-full pl-8 pr-8 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-slate-700 dark:text-slate-300 focus:border-[#0056c6] focus:outline-none cursor-pointer appearance-none truncate"
-                >
-                  <option value="todos">Compra: Todos</option>
-                  <option value="comprado">Comprado</option>
-                  <option value="nao_comprado">Não comprado</option>
-                </select>
-              </div>
-              <MultiSelectFilter
-                label="Alertas"
-                icon={AlertTriangle}
-                options={alertOptions}
-                selected={alertFilter}
-                onChange={setAlertFilter}
-                className={cf('shrink-0 w-[140px] lg:w-auto lg:min-w-[140px]')}
-              />
-              <MultiSelectFilter
-                label="Grupo de materiais"
-                icon={Boxes}
-                options={grupoMercOptions}
-                selected={grupoMercFilter}
-                onChange={setGrupoMercFilter}
-                className={cf('shrink-0 w-[160px] lg:w-auto lg:min-w-[160px]')}
-              />
-              {/* Consumo x Projeto — material 100000… é item de projeto. */}
-              <div className={cf('relative shrink-0 w-[150px] lg:w-auto lg:min-w-[150px]', 'relative w-full')}>
-                <Boxes className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500 pointer-events-none" />
-                <select
-                  value={tipoItemFilter}
-                  onChange={(e) => setTipoItemFilter(e.target.value as TipoItemFilter)}
-                  aria-label="Filtrar por tipo de item"
-                  className="w-full pl-8 pr-8 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-slate-700 dark:text-slate-300 focus:border-[#0056c6] focus:outline-none cursor-pointer appearance-none truncate"
-                >
-                  <option value="todos">Tipo: Todos</option>
-                  <option value="consumo">Consumo</option>
-                  <option value="projeto">Projeto</option>
-                </select>
-              </div>
-              <MultiSelectFilter
-                label="Prioridade"
-                icon={Flag}
-                allLabel="Todas"
-                options={prioridadeOptions}
-                selected={prioridadeFilter}
-                onChange={setPrioridadeFilter}
-                renderOption={n => (n === 'Nenhuma' ? 'Sem solicitação' : `Grau ${n}`)}
-                searchable={false}
-                className={cf('shrink-0 w-[150px] lg:w-auto lg:min-w-[150px]')}
-              />
-              <MultiSelectFilter
-                label="Estoque"
-                icon={Warehouse}
-                allLabel="Todos"
-                options={estoqueOptions}
-                selected={estoqueFilter}
-                onChange={setEstoqueFilter}
-                renderOption={t => (t === SEM_TAG_ESTOQUE ? 'Sem alerta' : ROTULO_TAG_ESTOQUE[t as TagEstoque])}
-                searchable={false}
-                className={cf('shrink-0 w-[150px] lg:w-auto lg:min-w-[150px]')}
-              />
-              <DateRangeFilter
-                label="Promessa"
-                icon={Calendar}
-                value={promessaFilter}
-                onChange={setPromessaFilter}
-                className={cf('shrink-0 w-[160px] lg:w-auto lg:min-w-[160px]')}
-              />
+        <MultiSelectFilter
+          label="RM"
+          icon={FileText}
+          allLabel="Todas"
+          options={rmOptions}
+          selected={rmFilter}
+          onChange={setRmFilter}
+          className={cf('shrink-0 w-[150px] lg:w-auto lg:min-w-[150px]')}
+        />
+        <MultiSelectFilter
+          label="PO"
+          icon={Tag}
+          allLabel="Todos"
+          options={poOptions}
+          selected={numPoFilter}
+          onChange={setNumPoFilter}
+          className={cf('shrink-0 w-[150px] lg:w-auto lg:min-w-[150px]')}
+        />
+        <MultiSelectFilter
+          label="Comprador"
+          icon={User}
+          options={buyerOptions}
+          selected={buyerFilter}
+          onChange={setBuyerFilter}
+          renderOption={g => `Grupo ${g}`}
+          className={cf('shrink-0 w-[140px] lg:w-auto lg:min-w-[140px]')}
+        />
+        <MultiSelectFilter
+          label="Situação"
+          icon={Filter}
+          options={statusOptions}
+          selected={statusFilter}
+          onChange={setStatusFilter}
+          className={cf('shrink-0 w-[140px] lg:w-auto lg:min-w-[140px]')}
+        />
+        <MultiSelectFilter
+          label="Status"
+          icon={List}
+          options={itemStatusOptions}
+          selected={itemStatusFilter}
+          onChange={setItemStatusFilter}
+          searchable={false}
+          className={cf('shrink-0 w-[140px] lg:w-auto lg:min-w-[140px]')}
+        />
+        {/* Comprado = PO emitido no SAP, número de compra do ML ou status "Comprado". */}
+        <div className={cf('relative shrink-0 w-[170px] lg:w-auto lg:min-w-[170px]', 'relative w-full')}>
+          <PackageCheck className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500 pointer-events-none" />
+          <select
+            value={compradoFilter}
+            onChange={(e) => setCompradoFilter(e.target.value as typeof compradoFilter)}
+            aria-label="Filtrar por comprado ou não comprado"
+            title="Comprado: item com PO emitido no SAP, com número de compra do Mercado Livre ou com status Comprado"
+            className="w-full pl-8 pr-8 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-slate-700 dark:text-slate-300 focus:border-[#0056c6] focus:outline-none cursor-pointer appearance-none truncate"
+          >
+            <option value="todos">Compra: Todos</option>
+            <option value="comprado">Comprado</option>
+            <option value="nao_comprado">Não comprado</option>
+          </select>
+        </div>
+        <MultiSelectFilter
+          label="Alertas"
+          icon={AlertTriangle}
+          options={alertOptions}
+          selected={alertFilter}
+          onChange={setAlertFilter}
+          className={cf('shrink-0 w-[140px] lg:w-auto lg:min-w-[140px]')}
+        />
+        <MultiSelectFilter
+          label="Grupo de materiais"
+          icon={Boxes}
+          options={grupoMercOptions}
+          selected={grupoMercFilter}
+          onChange={setGrupoMercFilter}
+          className={cf('shrink-0 w-[160px] lg:w-auto lg:min-w-[160px]')}
+        />
+        {/* Consumo x Projeto — material 100000… é item de projeto. */}
+        <div className={cf('relative shrink-0 w-[150px] lg:w-auto lg:min-w-[150px]', 'relative w-full')}>
+          <Boxes className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500 pointer-events-none" />
+          <select
+            value={tipoItemFilter}
+            onChange={(e) => setTipoItemFilter(e.target.value as TipoItemFilter)}
+            aria-label="Filtrar por tipo de item"
+            className="w-full pl-8 pr-8 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-slate-700 dark:text-slate-300 focus:border-[#0056c6] focus:outline-none cursor-pointer appearance-none truncate"
+          >
+            <option value="todos">Tipo: Todos</option>
+            <option value="consumo">Consumo</option>
+            <option value="projeto">Projeto</option>
+          </select>
+        </div>
+        <MultiSelectFilter
+          label="Prioridade"
+          icon={Flag}
+          allLabel="Todas"
+          options={prioridadeOptions}
+          selected={prioridadeFilter}
+          onChange={setPrioridadeFilter}
+          renderOption={n => (n === 'Nenhuma' ? 'Sem solicitação' : `Grau ${n}`)}
+          searchable={false}
+          className={cf('shrink-0 w-[150px] lg:w-auto lg:min-w-[150px]')}
+        />
+        <MultiSelectFilter
+          label="Estoque"
+          icon={Warehouse}
+          allLabel="Todos"
+          options={estoqueOptions}
+          selected={estoqueFilter}
+          onChange={setEstoqueFilter}
+          renderOption={t => (t === SEM_TAG_ESTOQUE ? 'Sem alerta' : ROTULO_TAG_ESTOQUE[t as TagEstoque])}
+          searchable={false}
+          className={cf('shrink-0 w-[150px] lg:w-auto lg:min-w-[150px]')}
+        />
+        <DateRangeFilter
+          label="Promessa"
+          icon={Calendar}
+          value={promessaFilter}
+          onChange={setPromessaFilter}
+          className={cf('shrink-0 w-[160px] lg:w-auto lg:min-w-[160px]')}
+        />
       </>
     );
   };
@@ -3221,8 +3221,8 @@ export default function Compras({ user, onNavigate, poFilterInicial }: ComprasPr
             <button
               onClick={() => handleTableShowSupplierFirstChange(!tableShowSupplierFirst)}
               className={`flex items-center gap-2 px-3 py-2 border rounded-xl text-xs font-bold transition-all h-9 cursor-pointer active:scale-95 active:translate-y-[1px] ${tableShowSupplierFirst
-                  ? 'bg-blue-50 dark:bg-blue-950/40 text-[#0056c6] dark:text-[#0056c6] border-blue-250 dark:border-blue-900/60 shadow-2xs'
-                  : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-855/40 text-slate-700 dark:text-slate-300'
+                ? 'bg-blue-50 dark:bg-blue-950/40 text-[#0056c6] dark:text-[#0056c6] border-blue-250 dark:border-blue-900/60 shadow-2xs'
+                : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-855/40 text-slate-700 dark:text-slate-300'
                 }`}
               title="Mostrar fornecedor como primeira coluna e ordenar por fornecedor"
             >
@@ -3268,8 +3268,8 @@ export default function Compras({ user, onNavigate, poFilterInicial }: ComprasPr
           <div
             onClick={() => setKpiFilter('Todos')}
             className={`rounded-xl border bg-white dark:bg-slate-900 p-2.5 pl-3.5 lg:p-4 shadow-xs relative overflow-hidden cursor-pointer hover:shadow-md transition-all hover:scale-[1.01] active:scale-[0.99] select-none ${kpiFilter === 'Todos'
-                ? 'border-[#0056c6] ring-1 ring-[#0056c6]/20'
-                : 'border-slate-200/80 dark:border-slate-850'
+              ? 'border-[#0056c6] ring-1 ring-[#0056c6]/20'
+              : 'border-slate-200/80 dark:border-slate-850'
               }`}
           >
             <div className="absolute top-0 left-0 w-1.5 h-full bg-[#0056c6]" />
@@ -3291,8 +3291,8 @@ export default function Compras({ user, onNavigate, poFilterInicial }: ComprasPr
               onClick={() => { setKpiFilter('Aguardando PO'); setMlFiltro(FILTRO_ML_TODOS); setMlPedido('todos'); }}
               aria-pressed={kpiFilter === 'Aguardando PO'}
               className={`text-left rounded-xl border bg-white dark:bg-slate-900 p-2.5 pl-3.5 lg:p-4 shadow-xs relative overflow-hidden cursor-pointer hover:shadow-md transition-[box-shadow,transform] hover:scale-[1.01] active:scale-[0.99] select-none ${kpiFilter === 'Aguardando PO'
-                  ? 'border-lime-500 ring-1 ring-lime-500/20'
-                  : 'border-slate-200/80 dark:border-slate-850'
+                ? 'border-lime-500 ring-1 ring-lime-500/20'
+                : 'border-slate-200/80 dark:border-slate-850'
                 }`}
               title="Itens com o nº do fornecedor cadastrado e ainda sem pedido (PO) no SAP"
             >
@@ -3305,37 +3305,37 @@ export default function Compras({ user, onNavigate, poFilterInicial }: ComprasPr
             </button>
           ) : (
             <>
-          {/* Card 3: Com Fornecedor */}
-          <div
-            onClick={() => setKpiFilter('Com Fornecedor')}
-            className={`rounded-xl border bg-white dark:bg-slate-900 p-2.5 pl-3.5 lg:p-4 shadow-xs relative overflow-hidden cursor-pointer hover:shadow-md transition-all hover:scale-[1.01] active:scale-[0.99] select-none ${kpiFilter === 'Com Fornecedor'
-                ? 'border-emerald-500 ring-1 ring-emerald-500/20'
-                : 'border-slate-200/80 dark:border-slate-850'
-              }`}
-          >
-            <div className="absolute top-0 left-0 w-1.5 h-full bg-emerald-500 dark:bg-emerald-600" />
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-500 block leading-tight">Com Fornecedor</span>
-            <p className="text-xl lg:text-3xl font-black text-emerald-600 dark:text-emerald-500 mt-1">{kpis.com}</p>
-            {kpiFilter === 'Com Fornecedor' && (
-              <span className="hidden lg:block absolute right-3 top-3 px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40">Filtro Ativo</span>
-            )}
-          </div>
+              {/* Card 3: Com Fornecedor */}
+              <div
+                onClick={() => setKpiFilter('Com Fornecedor')}
+                className={`rounded-xl border bg-white dark:bg-slate-900 p-2.5 pl-3.5 lg:p-4 shadow-xs relative overflow-hidden cursor-pointer hover:shadow-md transition-all hover:scale-[1.01] active:scale-[0.99] select-none ${kpiFilter === 'Com Fornecedor'
+                  ? 'border-emerald-500 ring-1 ring-emerald-500/20'
+                  : 'border-slate-200/80 dark:border-slate-850'
+                  }`}
+              >
+                <div className="absolute top-0 left-0 w-1.5 h-full bg-emerald-500 dark:bg-emerald-600" />
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-500 block leading-tight">Com Fornecedor</span>
+                <p className="text-xl lg:text-3xl font-black text-emerald-600 dark:text-emerald-500 mt-1">{kpis.com}</p>
+                {kpiFilter === 'Com Fornecedor' && (
+                  <span className="hidden lg:block absolute right-3 top-3 px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40">Filtro Ativo</span>
+                )}
+              </div>
 
-          {/* Card 4: Sem Histórico */}
-          <div
-            onClick={() => setKpiFilter('Sem Histórico')}
-            className={`rounded-xl border bg-white dark:bg-slate-900 p-2.5 pl-3.5 lg:p-4 shadow-xs relative overflow-hidden cursor-pointer hover:shadow-md transition-all hover:scale-[1.01] active:scale-[0.99] select-none ${kpiFilter === 'Sem Histórico'
-                ? 'border-rose-500 ring-1 ring-rose-500/20'
-                : 'border-slate-200/80 dark:border-slate-850'
-              }`}
-          >
-            <div className="absolute top-0 left-0 w-1.5 h-full bg-rose-500 dark:bg-rose-600" />
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-500 block leading-tight">Sem Histórico</span>
-            <p className="text-xl lg:text-3xl font-black text-rose-600 dark:text-rose-500 mt-1">{kpis.sem}</p>
-            {kpiFilter === 'Sem Histórico' && (
-              <span className="hidden lg:block absolute right-3 top-3 px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase bg-rose-50 text-rose-600 dark:bg-rose-955/35">Filtro Ativo</span>
-            )}
-          </div>
+              {/* Card 4: Sem Histórico */}
+              <div
+                onClick={() => setKpiFilter('Sem Histórico')}
+                className={`rounded-xl border bg-white dark:bg-slate-900 p-2.5 pl-3.5 lg:p-4 shadow-xs relative overflow-hidden cursor-pointer hover:shadow-md transition-all hover:scale-[1.01] active:scale-[0.99] select-none ${kpiFilter === 'Sem Histórico'
+                  ? 'border-rose-500 ring-1 ring-rose-500/20'
+                  : 'border-slate-200/80 dark:border-slate-850'
+                  }`}
+              >
+                <div className="absolute top-0 left-0 w-1.5 h-full bg-rose-500 dark:bg-rose-600" />
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-500 block leading-tight">Sem Histórico</span>
+                <p className="text-xl lg:text-3xl font-black text-rose-600 dark:text-rose-500 mt-1">{kpis.sem}</p>
+                {kpiFilter === 'Sem Histórico' && (
+                  <span className="hidden lg:block absolute right-3 top-3 px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase bg-rose-50 text-rose-600 dark:bg-rose-955/35">Filtro Ativo</span>
+                )}
+              </div>
             </>
           )}
 
@@ -3343,8 +3343,8 @@ export default function Compras({ user, onNavigate, poFilterInicial }: ComprasPr
           <div
             onClick={() => setKpiFilter('Críticos')}
             className={`rounded-xl border bg-white dark:bg-slate-900 p-2.5 pl-3.5 lg:p-4 shadow-xs relative overflow-hidden cursor-pointer hover:shadow-md transition-all hover:scale-[1.01] active:scale-[0.99] select-none ${kpiFilter === 'Críticos'
-                ? 'border-amber-500 ring-1 ring-amber-500/20'
-                : 'border-slate-200/80 dark:border-slate-850'
+              ? 'border-amber-500 ring-1 ring-amber-500/20'
+              : 'border-slate-200/80 dark:border-slate-850'
               }`}
           >
             <div className="absolute top-0 left-0 w-1.5 h-full bg-amber-500 dark:bg-amber-600" />
@@ -3360,8 +3360,8 @@ export default function Compras({ user, onNavigate, poFilterInicial }: ComprasPr
           <div
             onClick={() => setKpiFilter('Parciais')}
             className={`rounded-xl border bg-white dark:bg-slate-900 p-2.5 pl-3.5 lg:p-4 shadow-xs relative overflow-hidden cursor-pointer hover:shadow-md transition-all hover:scale-[1.01] active:scale-[0.99] select-none ${kpiFilter === 'Parciais'
-                ? 'border-orange-500 ring-1 ring-orange-500/20'
-                : 'border-slate-200/80 dark:border-slate-850'
+              ? 'border-orange-500 ring-1 ring-orange-500/20'
+              : 'border-slate-200/80 dark:border-slate-850'
               }`}
           >
             <div className="absolute top-0 left-0 w-1.5 h-full bg-orange-500 dark:bg-orange-600" />
@@ -3680,36 +3680,36 @@ export default function Compras({ user, onNavigate, poFilterInicial }: ComprasPr
 
                           {/* Title & Desc (Clickable to modal) + foto do item */}
                           <div className="flex items-start gap-3">
-                          <FotoItemMiniatura
-                            fotos={fotosDoItem(r, vinculoSisten)}
-                            titulo={`${r.material_code || '—'} — ${r.texto_breve || 'Sem descrição'}`}
-                            tamanho="md"
-                          />
-                          <div className="cursor-pointer group min-w-0 flex-1" onClick={() => abrirDetalheSap(r, vinculoSisten)}>
-                            <h4 className="text-[13px] font-mono font-bold text-slate-800 dark:text-slate-200 group-hover:text-[#0056c6] dark:group-hover:text-emerald-450 group-hover:underline leading-tight flex items-center gap-1">
-                              {r.material_code || '—'}
-                              <ArrowUpRight className="h-3 w-3 opacity-60 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity" />
-                            </h4>
-                            <p className="text-sm text-slate-700 dark:text-slate-250 mt-1 font-semibold leading-relaxed line-clamp-2">
-                              {r.texto_breve || 'Descrição não cadastrada'}
-                            </p>
-                            {/* Item genérico: o material do catálogo é um código
+                            <FotoItemMiniatura
+                              fotos={fotosDoItem(r, vinculoSisten)}
+                              titulo={`${r.material_code || '—'} — ${r.texto_breve || 'Sem descrição'}`}
+                              tamanho="md"
+                            />
+                            <div className="cursor-pointer group min-w-0 flex-1" onClick={() => abrirDetalheSap(r, vinculoSisten)}>
+                              <h4 className="text-[13px] font-mono font-bold text-slate-800 dark:text-slate-200 group-hover:text-[#0056c6] dark:group-hover:text-emerald-450 group-hover:underline leading-tight flex items-center gap-1">
+                                {r.material_code || '—'}
+                                <ArrowUpRight className="h-3 w-3 opacity-60 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity" />
+                              </h4>
+                              <p className="text-sm text-slate-700 dark:text-slate-250 mt-1 font-semibold leading-relaxed line-clamp-2">
+                                {r.texto_breve || 'Descrição não cadastrada'}
+                              </p>
+                              {/* Item genérico: o material do catálogo é um código
                             guarda-chuva — a observação do SISTEN é que diz o
                             que é de fato (ver `lib/centralComprasSisten.ts`). */}
-                            {vinculoSisten?.item.is_generic && (
-                              <div className="mt-1.5">
-                                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-                                  <Tag className="h-2.5 w-2.5" />
-                                  Item Genérico
-                                </span>
-                                {vinculoSisten.item.observation && (
-                                  <p className="text-[11px] text-slate-600 dark:text-slate-400 italic mt-1 leading-relaxed">
-                                    {vinculoSisten.item.observation}
-                                  </p>
-                                )}
-                              </div>
-                            )}
-                          </div>
+                              {vinculoSisten?.item.is_generic && (
+                                <div className="mt-1.5">
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
+                                    <Tag className="h-2.5 w-2.5" />
+                                    Item Genérico
+                                  </span>
+                                  {vinculoSisten.item.observation && (
+                                    <p className="text-[11px] text-slate-600 dark:text-slate-400 italic mt-1 leading-relaxed">
+                                      {vinculoSisten.item.observation}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           </div>
 
                           {/* Technical Specs Tags */}
@@ -3760,37 +3760,37 @@ export default function Compras({ user, onNavigate, poFilterInicial }: ComprasPr
                           {r.status_requisicao !== 'Processado' && (() => {
                             const fornAberto = !telaCelularCompras || fornecedoresAbertos.has(r.ri_po);
                             return (
-                            <div className="space-y-1.5 pt-1">
-                              {telaCelularCompras ? (
-                                <button
-                                  type="button"
-                                  onClick={() => alternarFornecedores(r.ri_po)}
-                                  aria-expanded={fornAberto}
-                                  className="flex w-full items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 cursor-pointer"
-                                >
-                                  <ChevronDown className={`h-3.5 w-3.5 transition-transform ${fornAberto ? '' : '-rotate-90'}`} />
-                                  Fornecedores sugeridos ({fornecedores.length})
-                                  {!encontrado && <span className="ml-1 normal-case tracking-normal font-bold text-rose-600 dark:text-rose-400">· sem histórico</span>}
-                                </button>
-                              ) : (
-                              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-500 block">
-                                Fornecedores sugeridos ({fornecedores.length})
-                              </span>
-                              )}
+                              <div className="space-y-1.5 pt-1">
+                                {telaCelularCompras ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => alternarFornecedores(r.ri_po)}
+                                    aria-expanded={fornAberto}
+                                    className="flex w-full items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 cursor-pointer"
+                                  >
+                                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${fornAberto ? '' : '-rotate-90'}`} />
+                                    Fornecedores sugeridos ({fornecedores.length})
+                                    {!encontrado && <span className="ml-1 normal-case tracking-normal font-bold text-rose-600 dark:text-rose-400">· sem histórico</span>}
+                                  </button>
+                                ) : (
+                                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-500 block">
+                                    Fornecedores sugeridos ({fornecedores.length})
+                                  </span>
+                                )}
 
-                              {!fornAberto ? null : !encontrado ? (
-                                <div className="flex items-center gap-2 p-3 rounded-xl border border-dashed border-rose-150 dark:border-rose-900/40 bg-rose-50/20 dark:bg-rose-955/5 text-rose-800 dark:text-rose-455 text-xs">
-                                  <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500" />
-                                  <span>Sem PO, cotação ou catálogo anterior para este material.</span>
-                                </div>
-                              ) : (
-                                <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
-                                  {fornecedores.map((f, fIdx) => (
-                                    <FornecedorHistoricoCard key={fIdx} f={f} />
-                                  ))}
-                                </div>
-                              )}
-                            </div>
+                                {!fornAberto ? null : !encontrado ? (
+                                  <div className="flex items-center gap-2 p-3 rounded-xl border border-dashed border-rose-150 dark:border-rose-900/40 bg-rose-50/20 dark:bg-rose-955/5 text-rose-800 dark:text-rose-455 text-xs">
+                                    <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500" />
+                                    <span>Sem PO, cotação ou catálogo anterior para este material.</span>
+                                  </div>
+                                ) : (
+                                  <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
+                                    {fornecedores.map((f, fIdx) => (
+                                      <FornecedorHistoricoCard key={fIdx} f={f} />
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
                             );
                           })()}
                         </div>
@@ -4136,13 +4136,13 @@ export default function Compras({ user, onNavigate, poFilterInicial }: ComprasPr
                                 {poFilter === 'M Livre' && (
                                   <td className="py-3 px-3 w-[200px]">
                                     {mlItens.get(r.ri) && <MercadoLivreLinkInfo
-                                item={mlItens.get(r.ri)!}
-                                onEditarCompra={setEditarCompraMl}
-                                onFornecedor={codigo => handleFornecedorMl(r.ri, codigo)}
-                                onNotas={() => setNotasMlModal({ ri: r.ri, titulo: `RM ${r.requisicao_de_compra} / Item ${r.item_reqc} — ${r.texto_breve || r.material_code || ''}` })}
-                                ocorrencias={ocorrenciasMl.get(r.ri)}
-                                onOcorrencias={() => setOcorrenciasMlModal({ ri: r.ri, titulo: `RM ${r.requisicao_de_compra} / Item ${r.item_reqc} — ${r.texto_breve || r.material_code || ''}` })}
-                              />}
+                                      item={mlItens.get(r.ri)!}
+                                      onEditarCompra={setEditarCompraMl}
+                                      onFornecedor={codigo => handleFornecedorMl(r.ri, codigo)}
+                                      onNotas={() => setNotasMlModal({ ri: r.ri, titulo: `RM ${r.requisicao_de_compra} / Item ${r.item_reqc} — ${r.texto_breve || r.material_code || ''}` })}
+                                      ocorrencias={ocorrenciasMl.get(r.ri)}
+                                      onOcorrencias={() => setOcorrenciasMlModal({ ri: r.ri, titulo: `RM ${r.requisicao_de_compra} / Item ${r.item_reqc} — ${r.texto_breve || r.material_code || ''}` })}
+                                    />}
                                   </td>
                                 )}
 
@@ -4169,62 +4169,62 @@ export default function Compras({ user, onNavigate, poFilterInicial }: ComprasPr
                             Cotação/PO/Material, que são código curto. */}
                                 <td className="py-3 px-3 min-w-[340px] max-w-[640px] break-words font-medium text-slate-800 dark:text-slate-200">
                                   <div className="flex items-start gap-2.5">
-                                  <FotoItemMiniatura
-                                    fotos={fotosDoItem(r, vinculoSisten)}
-                                    titulo={`${r.material_code || '—'} — ${r.texto_breve || 'Sem descrição'}`}
-                                  />
-                                  <div className="min-w-0 flex-1">
-                                  <button
-                                    onClick={() => abrirDetalheSap(r, vinculoSisten)}
-                                    className="text-left font-bold hover:underline hover:text-[#0056c6] dark:hover:text-emerald-455 focus:outline-none"
-                                  >
-                                    {r.texto_breve}
-                                  </button>
-                                  {/* Item genérico: o material do catálogo é um código
+                                    <FotoItemMiniatura
+                                      fotos={fotosDoItem(r, vinculoSisten)}
+                                      titulo={`${r.material_code || '—'} — ${r.texto_breve || 'Sem descrição'}`}
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <button
+                                        onClick={() => abrirDetalheSap(r, vinculoSisten)}
+                                        className="text-left font-bold hover:underline hover:text-[#0056c6] dark:hover:text-emerald-455 focus:outline-none"
+                                      >
+                                        {r.texto_breve}
+                                      </button>
+                                      {/* Item genérico: o material do catálogo é um código
                               guarda-chuva, não descreve a compra — a observação
                               que o solicitante escreveu no SISTEN é que diz o
                               que é de fato (ver `lib/centralComprasSisten.ts`,
                               também usada no texto técnico da cotação). */}
-                                  {vinculoSisten?.item.is_generic && (
-                                    <div className="mt-1">
-                                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-                                        <Tag className="h-2.5 w-2.5" />
-                                        Item Genérico
-                                      </span>
-                                      {vinculoSisten.item.observation && (
-                                        <p className="text-[10px] text-slate-600 dark:text-slate-400 italic mt-1">
-                                          {vinculoSisten.item.observation}
-                                        </p>
+                                      {vinculoSisten?.item.is_generic && (
+                                        <div className="mt-1">
+                                          <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
+                                            <Tag className="h-2.5 w-2.5" />
+                                            Item Genérico
+                                          </span>
+                                          {vinculoSisten.item.observation && (
+                                            <p className="text-[10px] text-slate-600 dark:text-slate-400 italic mt-1">
+                                              {vinculoSisten.item.observation}
+                                            </p>
+                                          )}
+                                        </div>
                                       )}
-                                    </div>
-                                  )}
-                                  <div className="flex gap-2 items-center mt-1 text-[10px] text-slate-700 dark:text-slate-300 font-semibold flex-wrap">
-                                    {r.status_requisicao !== 'Processado' && (
-                                      <>
-                                        <span title="Dias úteis: segunda a sexta, sem feriados">Aberto {r.dias_em_aberto} d.ú.</span>
-                                        <span>•</span>
-                                      </>
-                                    )}
-                                    <span className="font-bold">G: {r.grupo_comprador}</span>
-                                    {/* Grupo de materiais: 8% dos itens não têm código
+                                      <div className="flex gap-2 items-center mt-1 text-[10px] text-slate-700 dark:text-slate-300 font-semibold flex-wrap">
+                                        {r.status_requisicao !== 'Processado' && (
+                                          <>
+                                            <span title="Dias úteis: segunda a sexta, sem feriados">Aberto {r.dias_em_aberto} d.ú.</span>
+                                            <span>•</span>
+                                          </>
+                                        )}
+                                        <span className="font-bold">G: {r.grupo_comprador}</span>
+                                        {/* Grupo de materiais: 8% dos itens não têm código
                                 de grupo no SAP, e nesses casos o rótulo some em
                                 vez de ocupar espaço com um travessão. */}
-                                    {grupoMercDe(r) && (
-                                      <>
+                                        {grupoMercDe(r) && (
+                                          <>
+                                            <span>•</span>
+                                            <span className="text-slate-700 dark:text-slate-300">{grupoMercDe(r)}</span>
+                                          </>
+                                        )}
                                         <span>•</span>
-                                        <span className="text-slate-700 dark:text-slate-300">{grupoMercDe(r)}</span>
-                                      </>
-                                    )}
-                                    <span>•</span>
-                                    <span>Requisitante: {r.requisitante_name || '—'}</span>
-                                    {r.status_requisicao !== 'Processado' && r.alerta && (
-                                      <>
-                                        <span>•</span>
-                                        <span className="text-amber-600 dark:text-amber-400 font-bold">{r.alerta}</span>
-                                      </>
-                                    )}
-                                  </div>
-                                  </div>
+                                        <span>Requisitante: {r.requisitante_name || '—'}</span>
+                                        {r.status_requisicao !== 'Processado' && r.alerta && (
+                                          <>
+                                            <span>•</span>
+                                            <span className="text-amber-600 dark:text-amber-400 font-bold">{r.alerta}</span>
+                                          </>
+                                        )}
+                                      </div>
+                                    </div>
                                   </div>
                                 </td>
 
@@ -4802,8 +4802,8 @@ export default function Compras({ user, onNavigate, poFilterInicial }: ComprasPr
                       disabled={!waNumber}
                       title={waNumber ? 'Abre o WhatsApp Web/App com a mensagem preenchida para o fornecedor' : 'Fornecedor sem telefone cadastrado'}
                       className={`px-4 py-2 rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 ${waNumber
-                          ? 'bg-[#25D366] hover:bg-[#1fbd59] text-white cursor-pointer'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-600 cursor-not-allowed'
+                        ? 'bg-[#25D366] hover:bg-[#1fbd59] text-white cursor-pointer'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-600 cursor-not-allowed'
                         }`}
                     >
                       <MessageCircle className="h-3.5 w-3.5" />
@@ -4876,7 +4876,7 @@ export default function Compras({ user, onNavigate, poFilterInicial }: ComprasPr
                 sectors={localDb.getSectors()}
                 pendencia={null}
                 onNavigate={onNavigate}
-                onChanged={() => {}}
+                onChanged={() => { }}
               />
             </ModalBody>
           </Modal>
