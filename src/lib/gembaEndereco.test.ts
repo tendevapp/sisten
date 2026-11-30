@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { interpretarPosicao, separarPosicoes } from './gembaEndereco';
+import {
+  SENTINELA_SEM_BLOCO, casaFiltroBlocos, extrairBlocosDaPosicao,
+  interpretarPosicao, rotuloOpcaoBloco, separarPosicoes,
+} from './gembaEndereco';
 
 describe('gembaEndereco - interpretarPosicao', () => {
   it('lê depósito, bloco, andar e apartamento', () => {
@@ -49,5 +52,31 @@ describe('gembaEndereco - separarPosicoes', () => {
   it('quebra a lista e tira repetidas', () => {
     expect(separarPosicoes('104.130218, 104.020100, 104.130218')).toEqual(['104.130218', '104.020100']);
     expect(separarPosicoes('')).toEqual([]);
+  });
+});
+
+describe('gembaEndereco - blocos para filtro multiplo', () => {
+  it('extrai blocos numericos unicos ordenados de uma ou mais posicoes', () => {
+    expect(extrairBlocosDaPosicao('104.130218, 104.020100, 102.130100')).toEqual(['02', '13']);
+    expect(extrairBlocosDaPosicao('101.0401')).toEqual(['04']);
+    expect(extrairBlocosDaPosicao('200.090100')).toEqual(['09']);
+    expect(extrairBlocosDaPosicao('101.ARAMES')).toEqual([]);
+    expect(extrairBlocosDaPosicao('102.000100')).toEqual([]);
+    expect(extrairBlocosDaPosicao('')).toEqual([]);
+  });
+
+  it('filtra itens com selecao multipla de blocos e sentinela Sem bloco', () => {
+    expect(casaFiltroBlocos('104.130218', new Set())).toBe(true);
+    expect(casaFiltroBlocos('104.130218', new Set(['02', '13']))).toBe(true);
+    expect(casaFiltroBlocos('104.130218, 104.050100', new Set(['05']))).toBe(true);
+    expect(casaFiltroBlocos('104.130218', new Set(['02', '04']))).toBe(false);
+    expect(casaFiltroBlocos('101.ARAMES', new Set([SENTINELA_SEM_BLOCO]))).toBe(true);
+    expect(casaFiltroBlocos('', new Set([SENTINELA_SEM_BLOCO]))).toBe(true);
+    expect(casaFiltroBlocos('104.130218', new Set([SENTINELA_SEM_BLOCO]))).toBe(false);
+  });
+
+  it('formata rotulo amigavel do bloco', () => {
+    expect(rotuloOpcaoBloco('04')).toBe('Bloco 04');
+    expect(rotuloOpcaoBloco(SENTINELA_SEM_BLOCO)).toBe('Sem bloco');
   });
 });

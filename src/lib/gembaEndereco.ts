@@ -92,3 +92,47 @@ export function separarPosicoes(texto: string | null | undefined): string[] {
 export function doisDigitos(n: number): string {
   return String(n).padStart(2, '0');
 }
+
+/** Valor sentinela para filtrar itens sem bloco numerico identificado na posicao. */
+export const SENTINELA_SEM_BLOCO = '__sem_bloco__';
+
+/**
+ * Extrai os blocos numericos (ex.: "01", "13", "44") presentes em uma ou mais
+ * posicoes de estoque separadas por virgula/ponto-e-virgula.
+ *
+ * Aceita tanto prateleiras internas (`104.130218` -> `13`, `101.0401` -> `04`)
+ * quanto blocos numericos em areas externas (`200.090100` -> `09`).
+ * Ignora bloco `00` e posicoes puramente textuais (`101.ARAMES`).
+ */
+export function extrairBlocosDaPosicao(texto: string | null | undefined): string[] {
+  const blocos = new Set<string>();
+  for (const pos of separarPosicoes(texto)) {
+    const end = interpretarPosicao(pos);
+    if (end?.tipo === 'prateleira') {
+      if (end.bloco > 0) blocos.add(doisDigitos(end.bloco));
+      continue;
+    }
+    const externo = /^(\d{3})\.(\d{2,6})$/.exec(pos) ?? /^(\d{3})(\d{6})$/.exec(pos);
+    if (externo) {
+      const num = Number(externo[2].padEnd(6, '0').slice(0, 2));
+      if (num > 0) blocos.add(doisDigitos(num));
+    }
+  }
+  return Array.from(blocos).sort((a, b) => Number(a) - Number(b));
+}
+
+/** Verifica se a posicao de um item atende a selecao multipla de blocos. */
+export function casaFiltroBlocos(
+  posicao: string | null | undefined,
+  selecionados: Set<string>,
+): boolean {
+  if (selecionados.size === 0) return true;
+  const blocos = extrairBlocosDaPosicao(posicao);
+  if (blocos.length === 0) return selecionados.has(SENTINELA_SEM_BLOCO);
+  return blocos.some(b => selecionados.has(b));
+}
+
+/** Rotulo amigavel para exibicao da opcao no filtro de blocos. */
+export function rotuloOpcaoBloco(valor: string): string {
+  return valor === SENTINELA_SEM_BLOCO ? 'Sem bloco' : `Bloco ${valor}`;
+}

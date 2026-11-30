@@ -60,6 +60,10 @@ import type { Profile } from '../../types';
 import { extrairPalavrasChave, casarTokens, normalizarParaBusca } from '../../lib/buscaKeywords';
 import FotosRecebimentoSugeridas from '../../components/almoxarifado/FotosRecebimentoSugeridas';
 import SearchKeywordsChips from '../../components/ui/SearchKeywordsChips';
+import MultiSelectFilter from '../../components/ui/MultiSelectFilter';
+import {
+  SENTINELA_SEM_BLOCO, casaFiltroBlocos, extrairBlocosDaPosicao, rotuloOpcaoBloco,
+} from '../../lib/gembaEndereco';
 import CamposLoteValidade from '../../components/almoxarifado/CamposLotesValidade';
 import { lotesDoCatalogo, normalizarLotesCatalogo, type LoteValidadeCatalogo } from '../../lib/almoxCatalogoLotes';
 import CatalogoItemTile from '../../components/almoxarifado/CatalogoItemTile';
@@ -211,6 +215,8 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
   const [filtroGrupo, setFiltroGrupo] = useState<string>('todos');
   // Depósito SAP (ZL0024): 'todos', 'sem_deposito' (sem saldo hoje) ou o código.
   const [filtroDeposito, setFiltroDeposito] = useState<string>('todos');
+  // Blocos (seleção múltipla a partir da posição de estoque, ex.: 104.130218 -> Bloco 13).
+  const [filtroBlocos, setFiltroBlocos] = useState<Set<string>>(() => new Set());
   const [filtroJovens, setFiltroJovens] = useState<FiltroJovens>('off');
   const [filtroData, setFiltroData] = useState<FiltroDataAlteracao>('todas');
   const [periodoData, setPeriodoData] = useState({ de: '', ate: '' });
@@ -409,6 +415,28 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
     return Array.from(depositos).sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
   }, [itens]);
 
+  // Blocos disponiveis na posicao fisica dos itens (acompanha o deposito filtrado quando escolhido).
+  const opcoesBlocos = useMemo(() => {
+    const blocos = new Set<string>();
+    let temSemBloco = false;
+    for (const item of itens) {
+      if (filtroDeposito === 'sem_deposito' && item.depositos.length > 0) continue;
+      if (filtroDeposito !== 'todos' && filtroDeposito !== 'sem_deposito' && !item.depositos.includes(filtroDeposito)) continue;
+      const encontrados = extrairBlocosDaPosicao(posicaoDoItem(item));
+      if (encontrados.length === 0) {
+        temSemBloco = true;
+      } else {
+        encontrados.forEach(b => blocos.add(b));
+      }
+    }
+    filtroBlocos.forEach(sel => {
+      if (sel === SENTINELA_SEM_BLOCO) temSemBloco = true;
+      else blocos.add(sel);
+    });
+    const ordenados = Array.from(blocos).sort((a, b) => Number(a) - Number(b));
+    return temSemBloco ? [SENTINELA_SEM_BLOCO, ...ordenados] : ordenados;
+  }, [itens, filtroDeposito, filtroBlocos, posicaoDoItem]);
+
   // Itens filtrados
   const itensFiltrados = useMemo(() => {
     const tokens = [...buscaChips, ...extrairPalavrasChave(buscaDigitadaAdiada)].map(normalizarParaBusca).filter(Boolean);
@@ -459,6 +487,9 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
       if (filtroDeposito === 'sem_deposito' && it.depositos.length > 0) return false;
       if (filtroDeposito !== 'todos' && filtroDeposito !== 'sem_deposito' && !it.depositos.includes(filtroDeposito)) return false;
 
+      // Blocos (seleção múltipla pela posição de estoque).
+      if (filtroBlocos.size > 0 && !casaFiltroBlocos(posicaoDoItem(it), filtroBlocos)) return false;
+
       // Giro por ultima saida na MB51 (semaforo 30/90 dias).
       if (filtroGiro !== 'todos' && ultimosMovimentos) {
         const dias = diasDesdeUltimoMovimento(ultimoMovimentoDoItem(it.codigo_sap), hoje);
@@ -483,12 +514,12 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
       });
     }
     return filtrados.sort((a, b) => alteradoEm(b).localeCompare(alteradoEm(a)));
-  }, [itens, buscaChips, buscaDigitadaAdiada, filtroRapido, filtroNivel2, filtroGrupo, filtroDeposito, filtroData, periodoData, filtroEtiqueta, filtroGiro, ordenacao, codigosJovens, ultimosMovimentos, hoje, posicaoDoItem, localizacoesDoItem, baixaDoItem, ultimoMovimentoDoItem]);
+  }, [itens, buscaChips, buscaDigitadaAdiada, filtroRapido, filtroNivel2, filtroGrupo, filtroDeposito, filtroBlocos, filtroData, periodoData, filtroEtiqueta, filtroGiro, ordenacao, codigosJovens, ultimosMovimentos, hoje, posicaoDoItem, localizacoesDoItem, baixaDoItem, ultimoMovimentoDoItem]);
 
   // Desenha em lotes (como a aba BOM): o catálogo passa de mil itens com foto,
   // e montar todos de uma vez trava o celular e baixa dezenas de MB de imagem.
   const [visiveisQtd, setVisiveisQtd] = useState(LOTE_ITENS);
-  useEffect(() => { setVisiveisQtd(LOTE_ITENS); }, [buscaChips, buscaDigitadaAdiada, filtroRapido, filtroNivel2, filtroGrupo, filtroDeposito, filtroData, periodoData, filtroEtiqueta, filtroGiro, ordenacao, filtroJovens, modoVis]);
+  useEffect(() => { setVisiveisQtd(LOTE_ITENS); }, [buscaChips, buscaDigitadaAdiada, filtroRapido, filtroNivel2, filtroGrupo, filtroDeposito, filtroBlocos, filtroData, periodoData, filtroEtiqueta, filtroGiro, ordenacao, filtroJovens, modoVis]);
   const itensVisiveis = useMemo(() => itensFiltrados.slice(0, visiveisQtd), [itensFiltrados, visiveisQtd]);
 
   // Estatísticas e KPIs
@@ -523,13 +554,13 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
 
   // Filtros secundários em uso — contados no botão "Filtros" do celular.
   const filtrosSecundariosAtivos = [
-    filtroNivel2 !== 'todos', filtroGrupo !== 'todos', filtroDeposito !== 'todos',
+    filtroNivel2 !== 'todos', filtroGrupo !== 'todos', filtroDeposito !== 'todos', filtroBlocos.size > 0,
     filtroData !== 'todas', filtroEtiqueta !== 'todas', filtroGiro !== 'todos', ordenacao !== 'alteracao',
   ].filter(Boolean).length;
   const algumFiltroAtivo = filtrosSecundariosAtivos > 0 || filtroRapido !== 'todos' || filtroJovens !== 'off'
     || buscaChips.length > 0 || buscaDigitadaAdiada.trim() !== '';
   const limparFiltros = () => {
-    setFiltroNivel2('todos'); setFiltroGrupo('todos'); setFiltroDeposito('todos'); setFiltroJovens('off');
+    setFiltroNivel2('todos'); setFiltroGrupo('todos'); setFiltroDeposito('todos'); setFiltroBlocos(new Set()); setFiltroJovens('off');
     setFiltroData('todas'); setPeriodoData({ de: '', ate: '' }); setFiltroEtiqueta('todas');
     setFiltroGiro('todos'); setOrdenacao('alteracao');
     setFiltroRapido('todos'); setBuscaChips([]);
@@ -1916,6 +1947,24 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
                 <option key={dep} value={dep}>Depósito {dep}</option>
               ))}
             </select>
+          </div>
+
+          <div>
+            <span className="text-[10px] font-bold block mb-1" style={{ color: 'var(--ink-muted)' }}>
+              Blocos (Posição)
+            </span>
+            <MultiSelectFilter
+              label="Blocos"
+              icon={MapPin}
+              allLabel="Todos"
+              options={opcoesBlocos}
+              selected={filtroBlocos}
+              onChange={setFiltroBlocos}
+              renderOption={rotuloOpcaoBloco}
+              searchable={true}
+              className="w-full"
+              panelClassName="w-64"
+            />
           </div>
 
           <div>

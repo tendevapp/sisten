@@ -19,6 +19,10 @@ import type { Profile, ProjBomNo } from '../../types';
 import { useToast } from '../../components/ui/Toast';
 import { useLightbox } from '../../components/ui/Lightbox';
 import SearchKeywordsChips from '../../components/ui/SearchKeywordsChips';
+import MultiSelectFilter from '../../components/ui/MultiSelectFilter';
+import {
+  SENTINELA_SEM_BLOCO, casaFiltroBlocos, extrairBlocosDaPosicao, rotuloOpcaoBloco,
+} from '../../lib/gembaEndereco';
 import PdfPreviewModal, { type PdfGerado } from '../../components/ui/PdfPreviewModal';
 import { listarBom } from '../../lib/projetosApi';
 import { PROJETO_PADRAO, normalizarPartNumber } from '../../lib/projetos';
@@ -80,6 +84,7 @@ export default function CadastroItensBom({ user, onNavigate, pecaInicial }: Prop
   const [filtroFoto, setFiltroFoto] = useState<FiltroFoto>('todos');
   const [filtroLocal, setFiltroLocal] = useState<FiltroLocal>('todos');
   const [filtroDeposito, setFiltroDeposito] = useState('');
+  const [filtroBlocos, setFiltroBlocos] = useState<Set<string>>(() => new Set());
   // Data de atualização = última alteração do cadastro da peça (foto, local, etiqueta).
   const [filtroAtualizacao, setFiltroAtualizacao] = useState<FiltroAtualizacao>(FILTRO_ATUALIZACAO_VAZIO);
   const idAtualDe = React.useId();
@@ -156,12 +161,35 @@ export default function CadastroItensBom({ user, onNavigate, pecaInicial }: Prop
     return [...mapa.entries()].map(([id, nome]) => ({ id, nome }));
   }, [cadastros]);
 
+  const opcoesBlocos = useMemo(() => {
+    const blocos = new Set<string>();
+    let temSemBloco = false;
+    for (const item of itens) {
+      const cad = cadastros.get(item.chave);
+      const dep = identificarDeposito(cad?.posicao_estoque);
+      if (filtroDeposito && dep?.id !== filtroDeposito) continue;
+      const encontrados = extrairBlocosDaPosicao(cad?.posicao_estoque);
+      if (encontrados.length === 0) {
+        temSemBloco = true;
+      } else {
+        encontrados.forEach((b) => blocos.add(b));
+      }
+    }
+    filtroBlocos.forEach((sel) => {
+      if (sel === SENTINELA_SEM_BLOCO) temSemBloco = true;
+      else blocos.add(sel);
+    });
+    const ordenados = Array.from(blocos).sort((a, b) => Number(a) - Number(b));
+    return temSemBloco ? [SENTINELA_SEM_BLOCO, ...ordenados] : ordenados;
+  }, [itens, cadastros, filtroDeposito, filtroBlocos]);
+
   const filtrados = useMemo(() => {
     const tokens = buscaChips.map(normalizarParaBusca).filter(Boolean);
     const lista = itens.filter((i) => {
       const cad = cadastros.get(i.chave);
       const dep = identificarDeposito(cad?.posicao_estoque);
       if (filtroDeposito && dep?.id !== filtroDeposito) return false;
+      if (filtroBlocos.size > 0 && !casaFiltroBlocos(cad?.posicao_estoque, filtroBlocos)) return false;
       if (filtroGrupo && !i.grupos.includes(filtroGrupo)) return false;
       if (filtroSecao && !i.secoes.some((s) => s.secao === filtroSecao)) return false;
       if (filtroFoto === 'com_foto' && !cad?.imagem_path) return false;
@@ -196,9 +224,9 @@ export default function CadastroItensBom({ user, onNavigate, pecaInicial }: Prop
       const r = ordem === 'local_asc' ? cmp(la, lb) : cmp(lb, la);
       return r || cmp(a.partNumber, b.partNumber);
     });
-  }, [itens, cadastros, buscaChips, filtroGrupo, filtroSecao, filtroFoto, filtroLocal, filtroDeposito, filtroAtualizacao, ordem]);
+  }, [itens, cadastros, buscaChips, filtroGrupo, filtroSecao, filtroFoto, filtroLocal, filtroDeposito, filtroBlocos, filtroAtualizacao, ordem]);
 
-  useEffect(() => { setVisiveisQtd(LOTE); }, [buscaChips, filtroGrupo, filtroSecao, filtroFoto, filtroLocal, filtroDeposito, filtroAtualizacao, ordem]);
+  useEffect(() => { setVisiveisQtd(LOTE); }, [buscaChips, filtroGrupo, filtroSecao, filtroFoto, filtroLocal, filtroDeposito, filtroBlocos, filtroAtualizacao, ordem]);
 
   const kpis = useMemo(() => {
     let comFoto = 0;
@@ -369,6 +397,18 @@ export default function CadastroItensBom({ user, onNavigate, pecaInicial }: Prop
             <option value="">Todos os depósitos</option>
             {depositos.map((d) => <option key={d.id} value={d.id}>{d.nome}</option>)}
           </select>
+          <MultiSelectFilter
+            label="Blocos"
+            icon={MapPin}
+            allLabel="Todos"
+            options={opcoesBlocos}
+            selected={filtroBlocos}
+            onChange={setFiltroBlocos}
+            renderOption={rotuloOpcaoBloco}
+            searchable={true}
+            className="min-w-[165px]"
+            panelClassName="w-64"
+          />
           <select
             value={filtroAtualizacao.preset}
             onChange={(e) => setFiltroAtualizacao((f) => ({ ...f, preset: e.target.value as PresetAtualizacao }))}
