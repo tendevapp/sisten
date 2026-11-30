@@ -841,6 +841,15 @@ export const FEATURE_FLAGS: PageDef[] = [
     label: 'Contratos: aba Auditoria (lançado e pago na FBL1N, saldo, alterações de valor)',
     defaultRoles: ['admin'],
   },
+  // Contratos › Conversor PDF: conversao 100% local e gratuita de PDFs
+  // (texto nativo pdf.js + OCR local Tesseract.js) para Markdown com copia.
+  // Nasce restrito a admin (regra 3 do AGENTS.md); liberado pela Gestao de Acessos.
+  {
+    id: 'sup_contratos_conversor_pdf',
+    group: 'SUPRIMENTOS',
+    label: 'Contratos: aba Conversor PDF (PDF para Markdown gratuito e local)',
+    defaultRoles: ['admin'],
+  },
   // Relatório do RID (indicadores por setor e período, para apresentação).
   // Nasce só para admin (regra 4); o SSMA recebe pela Gestão de Acessos.
   {

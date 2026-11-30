@@ -3,12 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Página Contratos: Demandas (quadro Kanban dos chamados jurídicos),
- * Contratos (acompanhamento dos contratos ME3N e suas vigências) e Auditoria
- * (contrato × pedidos × FBL1N — só com a permissão `sup_contratos_auditoria`).
+ * Contratos (acompanhamento dos contratos ME3N e suas vigências), Auditoria
+ * (contrato × pedidos × FBL1N — só com a permissão `sup_contratos_auditoria`)
+ * e Conversor PDF (PDF → Markdown 100% gratuito/local — só com `sup_contratos_conversor_pdf`).
  */
 
 import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { FileText, KanbanSquare, ShieldCheck } from 'lucide-react';
+import { FileCode2, FileText, KanbanSquare, ShieldCheck } from 'lucide-react';
 import { Profile } from '../types';
 import TabDemandas from '../components/contratos/TabDemandas';
 import TabContratosLista from '../components/contratos/TabContratosLista';
@@ -16,8 +17,9 @@ import { TableSkeleton } from '../components/ui/DataTable';
 import { canAccessPage } from '../lib/pages';
 
 const TabAuditoria = lazy(() => import('../components/contratos/TabAuditoria'));
+const TabConversorPdf = lazy(() => import('../components/contratos/TabConversorPdf'));
 
-type AbaContratos = 'demandas' | 'contratos' | 'auditoria';
+type AbaContratos = 'demandas' | 'contratos' | 'auditoria' | 'conversor_pdf';
 
 interface ContratosProps {
   user: Profile;
@@ -29,12 +31,25 @@ const TODAS_ABAS = [
   { id: 'demandas' as const, label: 'Demandas', icon: KanbanSquare },
   { id: 'contratos' as const, label: 'Contratos', icon: FileText },
   { id: 'auditoria' as const, label: 'Auditoria', icon: ShieldCheck },
+  { id: 'conversor_pdf' as const, label: 'Conversor PDF', icon: FileCode2 },
 ];
 
 export default function Contratos({ user, abaInicial = 'demandas' }: ContratosProps) {
   const podeAuditar = canAccessPage(user, 'sup_contratos_auditoria');
-  const abas = useMemo(() => TODAS_ABAS.filter(a => a.id !== 'auditoria' || podeAuditar), [podeAuditar]);
-  const inicial: AbaContratos = abaInicial === 'auditoria' && !podeAuditar ? 'demandas' : abaInicial;
+  const podeConverterPdf = canAccessPage(user, 'sup_contratos_conversor_pdf');
+  const abas = useMemo(
+    () =>
+      TODAS_ABAS.filter(a => {
+        if (a.id === 'auditoria') return podeAuditar;
+        if (a.id === 'conversor_pdf') return podeConverterPdf;
+        return true;
+      }),
+    [podeAuditar, podeConverterPdf]
+  );
+  const inicial: AbaContratos =
+    (abaInicial === 'auditoria' && !podeAuditar) || (abaInicial === 'conversor_pdf' && !podeConverterPdf)
+      ? 'demandas'
+      : abaInicial;
   const [aba, setAba] = useState<AbaContratos>(inicial);
 
   useEffect(() => { setAba(inicial); }, [inicial]);
@@ -50,7 +65,7 @@ export default function Contratos({ user, abaInicial = 'demandas' }: ContratosPr
           Demandas jurídicas em andamento, o acompanhamento dos contratos de fornecimento e a auditoria de valores lançados e pagos.
         </p>
 
-        <div className="flex items-center gap-1 mt-4">
+        <div className="flex flex-wrap items-center gap-1 mt-4">
           {abas.map(a => {
             const Icon = a.icon;
             const active = aba === a.id;
@@ -78,6 +93,11 @@ export default function Contratos({ user, abaInicial = 'demandas' }: ContratosPr
         {aba === 'auditoria' && podeAuditar && (
           <Suspense fallback={<TableSkeleton columns={10} />}>
             <TabAuditoria />
+          </Suspense>
+        )}
+        {aba === 'conversor_pdf' && podeConverterPdf && (
+          <Suspense fallback={<TableSkeleton columns={6} />}>
+            <TabConversorPdf />
           </Suspense>
         )}
       </div>
