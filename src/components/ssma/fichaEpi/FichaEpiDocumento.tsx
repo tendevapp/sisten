@@ -7,13 +7,15 @@
  * também no tema escuro e rola na horizontal no celular.
  */
 
-import { Undo2 } from 'lucide-react';
+import { Trash2, Undo2 } from 'lucide-react';
 import {
   FICHA_EPI_FORMULARIO,
   MOTIVOS_MED,
   ROTULO_ASSINATURA_FICHA_FISICA,
   ROTULO_ASSINATURA_PENDENTE,
-  ROTULO_ASSINATURA_BIOMETRIA,
+  TITULO_SELO_BIOMETRIA,
+  codigoSeloBiometria,
+  formatarDataHoraBrasilia,
   TERMO_FICHA_EPI,
   formatarDataBR,
   linhasGradeFichaEpi,
@@ -28,6 +30,8 @@ interface Props {
   /** Ação na coluna DEVOLUÇÃO de itens ainda não devolvidos. */
   onRegistrarDevolucao?: (linha: LinhaGradeFichaEpi) => void;
   onDesfazerDevolucao?: (linha: LinhaGradeFichaEpi) => void;
+  /** Retira um único item lançado por erro (somente para quem tem permissão). */
+  onRemoverItem?: (linha: LinhaGradeFichaEpi) => void;
 }
 
 const LINHAS_MINIMAS = 10;
@@ -42,11 +46,36 @@ function Campo({ rotulo, valor, className = '' }: { rotulo: string; valor?: stri
   );
 }
 
+/**
+ * Selo no lugar da imagem quando a ficha foi assinada pela digital: nome,
+ * data e hora (Brasília) e o código do registro. A digital nunca aparece.
+ */
+function SeloBiometria({ ficha, compacto = false }: { ficha?: SsmaFichaEpi; compacto?: boolean }) {
+  if (!ficha) return null;
+  const quando = formatarDataHoraBrasilia(ficha.assinado_em);
+  const codigo = codigoSeloBiometria(ficha.assinatura_biometrica_id);
+  if (compacto) {
+    return (
+      <span className="mx-auto inline-flex flex-col items-center rounded border border-emerald-700 px-1 leading-tight text-emerald-800">
+        <span className="text-[8px] font-extrabold">DIGITAL · {quando.slice(0, 16)}</span>
+        <span className="max-w-[9rem] truncate text-[8px]">{ficha.nome}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="mx-auto inline-flex flex-col items-center rounded-md border-2 border-emerald-700 px-3 py-0.5 leading-tight text-emerald-800">
+      <span className="text-[9px] font-extrabold tracking-wide">{TITULO_SELO_BIOMETRIA} · SELO SISTEN</span>
+      <span className="text-[12px] font-bold">{ficha.nome}</span>
+      <span className="text-[9px]">{quando} (Brasília){codigo ? ` · Cód. ${codigo}` : ''}</span>
+    </span>
+  );
+}
+
 function Assinatura({ src, className = '' }: { src?: string; className?: string }) {
   return src ? <img src={src} alt="Assinatura do colaborador" className={`mx-auto object-contain ${className}`} /> : null;
 }
 
-export default function FichaEpiDocumento({ fichas, mostrarAssinatura, onRegistrarDevolucao, onDesfazerDevolucao }: Props) {
+export default function FichaEpiDocumento({ fichas, mostrarAssinatura, onRegistrarDevolucao, onDesfazerDevolucao, onRemoverItem }: Props) {
   const recentes = [...fichas].sort((a, b) => b.data_entrega.localeCompare(a.data_entrega) || b.created_at.localeCompare(a.created_at));
   const ativas = recentes.filter(f => f.status === 'ATIVA');
   const atual = ativas[0] ?? recentes[0];
@@ -59,6 +88,7 @@ export default function FichaEpiDocumento({ fichas, mostrarAssinatura, onRegistr
   const fichaFisica = new Map(fichas.map(f => [f.id, f.origem === 'HISTORICO_PAPEL']));
   const fichaPendente = new Map(fichas.map(f => [f.id, !!f.assinatura_pendente]));
   const fichaBiometria = new Map(fichas.map(f => [f.id, !f.assinatura_pendente && f.assinatura_tipo === 'biometria']));
+  const fichaPorId = new Map(fichas.map(f => [f.id, f]));
   const primeiro = (campo: 'data_admissao' | 'data_demissao') => recentes.find(f => f[campo])?.[campo] ?? null;
   const vazias = Math.max(0, LINHAS_MINIMAS - linhas.length);
 
@@ -113,13 +143,10 @@ export default function FichaEpiDocumento({ fichas, mostrarAssinatura, onRegistr
                 : fichaPendente.get(atual.id)
                   ? <span className="pb-1 text-[11px] font-extrabold text-amber-700">{ROTULO_ASSINATURA_PENDENTE}</span>
                   : fichaBiometria.get(atual.id)
-                    ? <span className="pb-1 text-[11px] font-extrabold text-emerald-700">{ROTULO_ASSINATURA_BIOMETRIA}</span>
+                    ? <SeloBiometria ficha={atual} />
                     : mostrarAssinatura && <Assinatura src={assinaturaPorFicha.get(atual.id) ?? undefined} className="max-h-12" />}
             </div>
             <div className="border-t border-black pt-0.5 text-[12px]">Assinatura do Funcionário</div>
-            {fichaBiometria.get(atual.id) && atual.assinado_em && (
-              <div className="text-[10px] text-slate-500">Digital conferida em {formatarDataBR(atual.assinado_em.slice(0, 10))} · comprovante selado no SISTEN</div>
-            )}
             {mostrarAssinatura && assinaturaPorFicha.get(atual.id) && atual.assinado_em && (
               <div className="text-[10px] text-slate-500">Assinado digitalmente em {formatarDataBR(atual.assinado_em.slice(0, 10))}</div>
             )}
@@ -156,26 +183,39 @@ export default function FichaEpiDocumento({ fichas, mostrarAssinatura, onRegistr
                     : fichaPendente.get(linha.fichaId)
                       ? <span className="text-[10px] font-extrabold text-amber-700">{ROTULO_ASSINATURA_PENDENTE}</span>
                       : fichaBiometria.get(linha.fichaId)
-                        ? <span className="text-[10px] font-extrabold text-emerald-700">{ROTULO_ASSINATURA_BIOMETRIA}</span>
+                        ? <SeloBiometria ficha={fichaPorId.get(linha.fichaId)} compacto />
                         : mostrarAssinatura && <Assinatura src={assinaturaPorFicha.get(linha.fichaId) ?? undefined} className="max-h-8" />}
                 </td>
                 <td className={borda} title={MOTIVOS_MED[linha.motivo]}>{linha.motivo}</td>
                 <td className={borda}>{formatarDataBR(linha.dataDevolucao)}</td>
                 <td className={`${borda} px-1`}>
-                  {linha.dataDevolucao ? (
-                    <span className="inline-flex items-center gap-1">
-                      <span className="text-[10px]">{linha.devolucaoPor}</span>
-                      {onDesfazerDevolucao && (
-                        <button aria-label="Desfazer devolução" type="button" onClick={() => onDesfazerDevolucao(linha)} title="Desfazer devolução" className="rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-red-600 print:hidden">
-                          <Undo2 className="h-3 w-3" />
-                        </button>
-                      )}
-                    </span>
-                  ) : onRegistrarDevolucao ? (
-                    <button type="button" onClick={() => onRegistrarDevolucao(linha)} className="rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100 print:hidden">
-                      Registrar devolução
-                    </button>
-                  ) : null}
+                  <span className="inline-flex flex-wrap items-center justify-center gap-1">
+                    {linha.dataDevolucao ? (
+                      <>
+                        <span className="text-[10px]">{linha.devolucaoPor}</span>
+                        {onDesfazerDevolucao && (
+                          <button aria-label="Desfazer devolução" type="button" onClick={() => onDesfazerDevolucao(linha)} title="Desfazer devolução" className="rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-red-600 print:hidden">
+                            <Undo2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </>
+                    ) : onRegistrarDevolucao ? (
+                      <button type="button" onClick={() => onRegistrarDevolucao(linha)} className="rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100 print:hidden">
+                        Registrar devolução
+                      </button>
+                    ) : null}
+                    {onRemoverItem && fichaPorId.get(linha.fichaId)?.status === 'ATIVA' && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoverItem(linha)}
+                        title="Retirar este item da ficha"
+                        aria-label={`Retirar ${linha.descricao} da ficha`}
+                        className="inline-flex items-center gap-0.5 rounded-md border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-bold text-red-700 hover:bg-red-100 print:hidden cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" /> Retirar
+                      </button>
+                    )}
+                  </span>
                 </td>
               </tr>
             ))}

@@ -255,9 +255,62 @@ export async function assinarFichaEpi(fichaId: string, assinatura: string): Prom
   if (error) throw error;
 }
 
+export interface ResultadoRemoverItemFichaEpi {
+  ficha_cancelada: boolean;
+  ficha_codigo: string;
+  item_descricao: string;
+  atualizadas: string[];
+  excluidas: string[];
+  estorno: string[];
+}
+
+export interface SsmaFichaEpiLog {
+  id: number;
+  ficha_id: string;
+  ficha_codigo: string;
+  colaborador_nome: string | null;
+  colaborador_registro: string | null;
+  operacao: 'cancelar_ficha' | 'remover_item';
+  motivo: string;
+  item_id: string | null;
+  item_resumo: string | null;
+  antes: Record<string, unknown> | null;
+  depois: Record<string, unknown> | null;
+  por_id: string;
+  por_nome: string | null;
+  created_at: string;
+}
+
 export async function cancelarFichaEpi(fichaId: string, motivo: string): Promise<void> {
   const { error } = await rpc('ssma_ficha_epi_cancelar', { p_ficha_id: fichaId, p_motivo: motivo });
   if (error) throw error;
+}
+
+export async function removerItemFichaEpi(itemId: string, motivo: string): Promise<ResultadoRemoverItemFichaEpi> {
+  const { data, error } = await rpc('ssma_ficha_epi_remover_item', { p_item_id: itemId, p_motivo: motivo });
+  if (error) throw error;
+  const r = (data || {}) as Partial<ResultadoRemoverItemFichaEpi>;
+  return {
+    ficha_cancelada: !!r.ficha_cancelada,
+    ficha_codigo: r.ficha_codigo || '',
+    item_descricao: r.item_descricao || '',
+    atualizadas: Array.isArray(r.atualizadas) ? r.atualizadas : [],
+    excluidas: Array.isArray(r.excluidas) ? r.excluidas : [],
+    estorno: Array.isArray(r.estorno) ? r.estorno : [],
+  };
+}
+
+export async function listarLogsFichaEpi(params: { fichaIds?: string[]; limite?: number } = {}): Promise<SsmaFichaEpiLog[]> {
+  let query = (supabase.from as any)('ssma_fichas_epi_log')
+    .select('id, ficha_id, ficha_codigo, colaborador_nome, colaborador_registro, operacao, motivo, item_id, item_resumo, antes, depois, por_id, por_nome, created_at')
+    .order('created_at', { ascending: false })
+    .limit(params.limite ?? 100);
+  if (params.fichaIds && params.fichaIds.length > 0) {
+    query = query.in('ficha_id', params.fichaIds);
+  }
+  const { data, error } = await query;
+  if (error) throw error;
+  return (data || []) as SsmaFichaEpiLog[];
 }
 
 /** Todo o consumo das fichas ativas; o recorte de período é feito na tela. */

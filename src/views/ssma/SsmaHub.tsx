@@ -121,6 +121,8 @@ export default function SsmaHub({ user, onNavigate, initialTab = 'visao_geral', 
   }, [initialTab]);
 
   const mostrarCadastros = modo === 'modulo';
+  const podeBookEpis = mostrarCadastros && canAccessPage(user, 'ssma_book_epis');
+  const podeEpiPorFuncao = mostrarCadastros && canAccessPage(user, 'ssma_epi_por_funcao');
 
   const handleChildNavigate = (path: string) => {
     if (path === '/formularios/ssma' || path === '/ssma') {
@@ -245,11 +247,11 @@ export default function SsmaHub({ user, onNavigate, initialTab = 'visao_geral', 
     return <SsmaFichaEpiView user={user} onBack={() => setActiveTab('visao_geral')} onNavigate={handleChildNavigate} />;
   }
 
-  if (activeTab === 'book_epis' && mostrarCadastros) {
+  if (activeTab === 'book_epis' && podeBookEpis) {
     return <SsmaBookEpisView onBack={() => setActiveTab('visao_geral')} />;
   }
 
-  if (activeTab === 'epi_por_funcao' && mostrarCadastros) {
+  if (activeTab === 'epi_por_funcao' && podeEpiPorFuncao) {
     return <SsmaEpiPorFuncaoView onBack={() => setActiveTab('visao_geral')} />;
   }
 
@@ -288,7 +290,7 @@ export default function SsmaHub({ user, onNavigate, initialTab = 'visao_geral', 
         <SsmaMetricsBar metricas={metricas} onSelectTab={(tab) => tab === 'rid' && setActiveTab('rid')} />
       </div>
 
-      {mostrarCadastros && (
+      {(podeBookEpis || podeEpiPorFuncao) && (
         <section className="space-y-4">
           <div className="flex items-center gap-2.5">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
@@ -302,38 +304,42 @@ export default function SsmaHub({ user, onNavigate, initialTab = 'visao_geral', 
             </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            <button
-              type="button"
-              onClick={() => setActiveTab('book_epis')}
-              className="group flex flex-col items-start rounded-2xl border border-slate-200 bg-white p-4 text-left transition-all hover:-translate-y-0.5 hover:border-emerald-400/60 hover:shadow-lg hover:shadow-slate-900/5 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-emerald-400/40 cursor-pointer"
-            >
-              <div className="flex w-full items-start justify-between">
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
-                  <BookOpen className="h-4.5 w-4.5" />
-                </span>
-                <ArrowRight className="mt-1.5 h-4 w-4 text-slate-300 transition-transform group-hover:translate-x-1 group-hover:text-emerald-500" />
-              </div>
-              <h3 className="mt-3 text-sm font-bold text-slate-900 dark:text-slate-50">Book de EPIs</h3>
-              <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                Cadastro editável por usuários SSMA, com CA, validade, fabricante, tamanhos, código SAP e foto reutilizável em Compras.
-              </p>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('epi_por_funcao')}
-              className="group flex flex-col items-start rounded-2xl border border-slate-200 bg-white p-4 text-left transition-all hover:-translate-y-0.5 hover:border-emerald-400/60 hover:shadow-lg hover:shadow-slate-900/5 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-emerald-400/40 cursor-pointer"
-            >
-              <div className="flex w-full items-start justify-between">
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
-                  <BriefcaseBusiness className="h-4.5 w-4.5" />
-                </span>
-                <ArrowRight className="mt-1.5 h-4 w-4 text-slate-300 transition-transform group-hover:translate-x-1 group-hover:text-emerald-500" />
-              </div>
-              <h3 className="mt-3 text-sm font-bold text-slate-900 dark:text-slate-50">EPI por função</h3>
-              <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                Matriz editável de requisitos por função, vinculada às variantes do Book para a futura ficha de EPI.
-              </p>
-            </button>
+            {podeBookEpis && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('book_epis')}
+                className="group flex flex-col items-start rounded-2xl border border-slate-200 bg-white p-4 text-left transition-all hover:-translate-y-0.5 hover:border-emerald-400/60 hover:shadow-lg hover:shadow-slate-900/5 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-emerald-400/40 cursor-pointer"
+              >
+                <div className="flex w-full items-start justify-between">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
+                    <BookOpen className="h-4.5 w-4.5" />
+                  </span>
+                  <ArrowRight className="mt-1.5 h-4 w-4 text-slate-300 transition-transform group-hover:translate-x-1 group-hover:text-emerald-500" />
+                </div>
+                <h3 className="mt-3 text-sm font-bold text-slate-900 dark:text-slate-50">Book de EPIs</h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  Cadastro editável por usuários SSMA, com CA, validade, fabricante, tamanhos, código SAP e foto reutilizável em Compras.
+                </p>
+              </button>
+            )}
+            {podeEpiPorFuncao && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('epi_por_funcao')}
+                className="group flex flex-col items-start rounded-2xl border border-slate-200 bg-white p-4 text-left transition-all hover:-translate-y-0.5 hover:border-emerald-400/60 hover:shadow-lg hover:shadow-slate-900/5 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-emerald-400/40 cursor-pointer"
+              >
+                <div className="flex w-full items-start justify-between">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
+                    <BriefcaseBusiness className="h-4.5 w-4.5" />
+                  </span>
+                  <ArrowRight className="mt-1.5 h-4 w-4 text-slate-300 transition-transform group-hover:translate-x-1 group-hover:text-emerald-500" />
+                </div>
+                <h3 className="mt-3 text-sm font-bold text-slate-900 dark:text-slate-50">EPI por função</h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  Matriz editável de requisitos por função, vinculada às variantes do Book para a futura ficha de EPI.
+                </p>
+              </button>
+            )}
           </div>
         </section>
       )}

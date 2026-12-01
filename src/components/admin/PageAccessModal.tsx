@@ -104,6 +104,7 @@ export default function PageAccessModal({ user, onClose, onChanged, usuarios = [
 
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
     ssma: true,
+    ssma_modulo: true,
     almoxarifado: true,
     portaria: true,
     logistica: true,
@@ -215,7 +216,7 @@ export default function PageAccessModal({ user, onClose, onChanged, usuarios = [
       next[p.id] = habilitar;
     }
 
-    // Se for o módulo SSMA, sincronizar formulários vinculados
+    // Se for o módulo SSMA, sincronizar formulários vinculados (demais flags SSMA já estão em editablePages)
     if (groupDef.group === 'SSMA') {
       const subSsma = FORMULARIO_SUBPERMISSOES.find(s => s.grupoId === 'ssma');
       if (subSsma) next[subSsma.id] = habilitar;
@@ -223,7 +224,6 @@ export default function PageAccessModal({ user, onClose, onChanged, usuarios = [
       for (const f of formsSsma) {
         next[f.id] = habilitar;
       }
-      next['ssma_rid_editar_todas'] = habilitar;
     }
 
     setPageAccess(next);
@@ -238,7 +238,6 @@ export default function PageAccessModal({ user, onClose, onChanged, usuarios = [
         for (const f of formsSsma) {
           await localDb.updatePageAccess(user.id, f.id, habilitar);
         }
-        await localDb.updatePageAccess(user.id, 'ssma_rid_editar_todas', habilitar);
       }
       onChanged();
       toast.success(
@@ -265,7 +264,6 @@ export default function PageAccessModal({ user, onClose, onChanged, usuarios = [
       for (const f of FORMULARIOS_DETALHADOS.filter(x => x.grupoId === 'ssma')) {
         delete next[f.id];
       }
-      delete next['ssma_rid_editar_todas'];
     }
 
     setPageAccess(next);
@@ -278,7 +276,6 @@ export default function PageAccessModal({ user, onClose, onChanged, usuarios = [
         for (const f of FORMULARIOS_DETALHADOS.filter(x => x.grupoId === 'ssma')) {
           await localDb.updatePageAccess(user.id, f.id, null);
         }
-        await localDb.updatePageAccess(user.id, 'ssma_rid_editar_todas', null);
       }
       onChanged();
       toast.success(`Itens do módulo ${groupDef.group} restaurados ao padrão.`);
@@ -354,17 +351,67 @@ export default function PageAccessModal({ user, onClose, onChanged, usuarios = [
 
             {groups.map(g => {
               const editablePages = g.pages.filter(p => !p.alwaysAdmin);
+              const isSsmaGroup = g.group === 'SSMA';
+              const ssmaForms = isSsmaGroup ? FORMULARIOS_DETALHADOS.filter(f => f.grupoId === 'ssma') : [];
+              const totalItensGrupo = isSsmaGroup ? editablePages.length + ssmaForms.length : editablePages.length;
+              const isSsmaExpanded = expandedGroups['ssma_modulo'] ?? true;
+
+              const renderPageRow = (p: (typeof g.pages)[number]) => {
+                const hasOverride = pageAccess[p.id] !== undefined;
+                const checked = p.alwaysAdmin ? canAccessPage(user, p.id) : canAccessPage({ ...user, page_access: pageAccess }, p.id);
+                return (
+                  <div key={p.id} className="flex items-center justify-between gap-2 py-0.5 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 px-1 rounded transition-colors">
+                    <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={!!p.alwaysAdmin}
+                        onChange={(e) => handleToggle(p.id, e.target.checked)}
+                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 h-3.5 w-3.5 shrink-0 disabled:opacity-40"
+                      />
+                      <span className="truncate font-medium">{p.label}</span>
+                      {!hasOverride && !p.alwaysAdmin && (
+                        <span className="text-[10px] text-slate-500 shrink-0">(padrão)</span>
+                      )}
+                      {p.alwaysAdmin && (
+                        <span className="text-[10px] text-slate-500 shrink-0">(não editável)</span>
+                      )}
+                    </label>
+                    {hasOverride && !p.alwaysAdmin && (
+                      <button aria-label="Restaurar padrão do perfil"
+                        type="button"
+                        onClick={() => handleReset(p.id)}
+                        title="Restaurar padrão do perfil"
+                        className="text-slate-500 hover:text-emerald-700 shrink-0"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              };
 
               return (
                 <div key={g.group} className="rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3 shadow-2xs">
                   {/* Cabeçalho do Módulo com Ações Rápidas */}
                   <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100 dark:border-slate-800">
                     <div className="flex items-center gap-2 min-w-0">
+                      {isSsmaGroup && (
+                        <button
+                          type="button"
+                          onClick={() => toggleGroupExpand('ssma_modulo')}
+                          className="text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 p-0.5 cursor-pointer"
+                          title={isSsmaExpanded ? 'Recolher opções de SSMA' : 'Abrir opções de SSMA'}
+                          aria-label={isSsmaExpanded ? 'Recolher opções de SSMA' : 'Abrir opções de SSMA'}
+                        >
+                          {isSsmaExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                        </button>
+                      )}
                       <h4 className="text-[11px] font-black text-slate-700 dark:text-slate-300 tracking-wider uppercase truncate">
                         {g.group}
                       </h4>
                       <span className="text-[10px] font-bold text-slate-500 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded-full shrink-0">
-                        {editablePages.length} {editablePages.length === 1 ? 'item' : 'itens'}
+                        {totalItensGrupo} {totalItensGrupo === 1 ? 'item' : 'itens'}
                       </span>
                     </div>
 
@@ -403,6 +450,104 @@ export default function PageAccessModal({ user, onClose, onChanged, usuarios = [
                     )}
                   </div>
 
+                  {isSsmaGroup ? (() => {
+                    const ssmaHub = g.pages.find(p => p.id === 'ssma');
+                    const ssmaCadastros = g.pages.filter(p => p.id === 'ssma_book_epis' || p.id === 'ssma_epi_por_funcao');
+                    const ssmaBiometria = g.pages.filter(p => p.id === 'ssma_biometria' || p.id === 'bio_assinar' || p.id === 'bio_cadastrar');
+                    const idsConhecidos = new Set(['ssma', ...ssmaCadastros.map(p => p.id), ...ssmaBiometria.map(p => p.id)]);
+                    const ssmaAcoes = g.pages.filter(p => !idsConhecidos.has(p.id));
+
+                    return (
+                      <div className="space-y-2">
+                        {ssmaHub && renderPageRow(ssmaHub)}
+
+                        {isSsmaExpanded && (
+                          <div className="ml-4 space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50">
+                            {ssmaCadastros.length > 0 && (
+                              <div className="space-y-1">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-1">
+                                  Cadastros do módulo
+                                </p>
+                                {ssmaCadastros.map(renderPageRow)}
+                              </div>
+                            )}
+
+                            {ssmaForms.length > 0 && (
+                              <div className="space-y-1 border-t border-slate-200/80 pt-2 dark:border-slate-800">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-1">
+                                  Formulários de SSMA
+                                </p>
+                                {ssmaForms.map(form => {
+                                  const formHasOverride = pageAccess[form.id] !== undefined;
+                                  const exclusivoSeguranca = formularioExclusivoSeguranca(form.id);
+                                  const adminComAcesso = exclusivoSeguranca && user.roles.includes('admin');
+                                  const foraDaSeguranca = exclusivoSeguranca && user.sector_id !== '13' && !adminComAcesso;
+                                  const isFormChecked = canAccessForm({ ...user, page_access: pageAccess }, form.id);
+
+                                  return (
+                                    <div
+                                      key={form.id}
+                                      className="flex items-center justify-between gap-2 py-0.5 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 px-1 rounded transition-colors"
+                                    >
+                                      <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer min-w-0">
+                                        <input
+                                          type="checkbox"
+                                          checked={isFormChecked}
+                                          disabled={foraDaSeguranca || adminComAcesso}
+                                          onChange={(e) => handleToggle(form.id, e.target.checked)}
+                                          className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 h-3.5 w-3.5 shrink-0 disabled:opacity-40"
+                                        />
+                                        <span className="truncate font-medium">{form.label}</span>
+                                        {form.codigo && (
+                                          <span className="text-[10px] font-mono px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shrink-0">
+                                            {form.codigo}
+                                          </span>
+                                        )}
+                                        {foraDaSeguranca ? (
+                                          <span className="text-[10px] text-slate-500 shrink-0">(exclusivo da Segurança)</span>
+                                        ) : !formHasOverride ? (
+                                          <span className="text-[10px] text-slate-500 shrink-0">(padrão)</span>
+                                        ) : null}
+                                      </label>
+                                      {formHasOverride && !foraDaSeguranca && !adminComAcesso && (
+                                        <button
+                                          aria-label="Restaurar padrão do formulário"
+                                          type="button"
+                                          onClick={() => handleReset(form.id)}
+                                          title="Restaurar padrão do formulário"
+                                          className="text-slate-500 hover:text-emerald-700 shrink-0"
+                                        >
+                                          <RotateCcw className="h-3.5 w-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {ssmaAcoes.length > 0 && (
+                              <div className="space-y-1 border-t border-slate-200/80 pt-2 dark:border-slate-800">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-1">
+                                  Ações e permissões especiais
+                                </p>
+                                {ssmaAcoes.map(renderPageRow)}
+                              </div>
+                            )}
+
+                            {ssmaBiometria.length > 0 && (
+                              <div className="space-y-1 border-t border-slate-200/80 pt-2 dark:border-slate-800">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-1">
+                                  Biometria (Ficha de EPI)
+                                </p>
+                                {ssmaBiometria.map(renderPageRow)}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })() : (
                   <div className="space-y-1">
                   {g.pages.map(p => {
                     const hasOverride = pageAccess[p.id] !== undefined;
@@ -752,6 +897,7 @@ export default function PageAccessModal({ user, onClose, onChanged, usuarios = [
                     );
                   })}
                 </div>
+                  )}
                 </div>
               );
             })}

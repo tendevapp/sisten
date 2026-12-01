@@ -10,6 +10,7 @@ import {
   canDeleteDesvioRid,
   canValidarKaizen,
   canGerenciarTreinamentos,
+  canCancelarFichaEpi,
   tituloAba,
   TITULO_APP,
   FORMULARIO_SUBPERMISSOES,
@@ -563,6 +564,52 @@ describe('pages.ts - Controle de Acesso', () => {
       expect(canAccessFormGroup(admin, 'rh')).toBe(true);
       expect(canAccessFormGroup(admin, 'almoxarifado')).toBe(true);
       expect(canAccessFormGroup(admin, 'ssma')).toBe(true);
+    });
+  });
+
+  describe('Módulo SSMA estratificado e cancelamento de Ficha de EPI', () => {
+    it('expõe opções estratificadas de SSMA no grupo SSMA em getPageGroups', () => {
+      const ssma = getPageGroups().find(g => g.group === 'SSMA');
+      expect(ssma).toBeDefined();
+      const ids = ssma!.pages.map(p => p.id);
+      expect(ids).toEqual(expect.arrayContaining([
+        'ssma',
+        'ssma_book_epis',
+        'ssma_epi_por_funcao',
+        'ssma_ficha_epi_cancelar',
+        'ssma_rid_editar_todas',
+        'ssma_rid_relatorio',
+        'ssma_biometria',
+        'bio_assinar',
+        'bio_cadastrar',
+      ]));
+    });
+
+    it('cancelar Ficha de EPI / retirar item nasce bloqueado e libera só para admin ou flag explícita', () => {
+      expect(canCancelarFichaEpi(mockUser({ roles: ['admin'] }))).toBe(true);
+      expect(canCancelarFichaEpi(mockUser({ roles: ['gestor'], sector_id: '13' }))).toBe(false);
+      expect(canCancelarFichaEpi(mockUser({ roles: ['requisitante'], page_access: { form_ssma: true, form_ssma_ficha_epi: true } }))).toBe(false);
+      expect(canCancelarFichaEpi(mockUser({ roles: ['requisitante'], page_access: { ssma_ficha_epi_cancelar: true } }))).toBe(true);
+      expect(canAccessPage(mockUser({ roles: ['requisitante'] }), 'ssma_ficha_epi_cancelar')).toBe(false);
+      expect(canAccessPage(mockUser({ roles: ['requisitante'], page_access: { ssma_ficha_epi_cancelar: true } }), 'ssma_ficha_epi_cancelar')).toBe(true);
+    });
+
+    it('Book de EPIs e EPI por função herdam SSMA e aceitam override individual', () => {
+      const semSsma = mockUser({ roles: ['requisitante'] });
+      expect(canAccessPage(semSsma, 'ssma_book_epis')).toBe(false);
+      expect(canAccessPage(semSsma, 'ssma_epi_por_funcao')).toBe(false);
+
+      const comSsma = mockUser({ roles: ['requisitante'], page_access: { form_ssma: true } });
+      expect(canAccessPage(comSsma, 'ssma_book_epis')).toBe(true);
+      expect(canAccessPage(comSsma, 'ssma_epi_por_funcao')).toBe(true);
+
+      const bloqueioPontual = mockUser({ roles: ['requisitante'], page_access: { form_ssma: true, ssma_book_epis: false } });
+      expect(canAccessPage(bloqueioPontual, 'ssma_book_epis')).toBe(false);
+      expect(canAccessPage(bloqueioPontual, 'ssma_epi_por_funcao')).toBe(true);
+
+      const liberacaoPontual = mockUser({ roles: ['requisitante'], page_access: { ssma_book_epis: true } });
+      expect(canAccessPage(liberacaoPontual, 'ssma_book_epis')).toBe(true);
+      expect(canAccessPage(liberacaoPontual, 'ssma_epi_por_funcao')).toBe(false);
     });
   });
 

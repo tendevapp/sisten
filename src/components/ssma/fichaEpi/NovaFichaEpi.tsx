@@ -517,16 +517,35 @@ export default function NovaFichaEpi({ user, pessoaInicial, onVerFichas, onAbrir
     return () => { ativo = false; clearTimeout(t); };
   }, [buscaEpi, book]);
 
-  const adicionarEpiSap = (m: MaterialResultado) => {
+  const adicionarEpiSap = async (m: MaterialResultado) => {
     const existente = linhas.find(l => l.codigoSapSemBook && l.codigoSapSemBook === m.materialCode.trim());
     if (existente) {
       atualizarLinha(existente.chave, { incluir: true });
       toast.info(`${m.description} já está na lista e foi marcado.`);
-    } else {
-      const motivo = linhas[0]?.motivo ?? motivoPadrao(ultimaFicha?.funcao_id, funcaoId);
-      setLinhas(atual => [...atual, linhaSapForaDoBook({ codigo: m.materialCode, descricao: m.description }, historico, motivo)]);
-      toast.warning(`${m.description} (SAP ${m.materialCode}) não está cadastrado no Book de EPIs. Foi incluído pelo catálogo SAP, sem CA — informe o CA na linha e peça o cadastro ao SSMA.`);
+      setBuscaEpi('');
+      return;
     }
+    const ok = await confirmar({
+      titulo: 'Possível erro de lançamento — item não é EPI do Book',
+      mensagem: (
+        <div className="space-y-2 text-xs">
+          <p>
+            O material <strong>{m.description}</strong> (<span className="font-mono">SAP {m.materialCode}</span>) <strong>não está cadastrado no Book de EPIs</strong>.
+          </p>
+          <p className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 font-semibold text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+            Atenção: este item pode não ser um EPI (ex.: peça de manutenção, kit de vedação ou insumo de produção) e entrar na ficha por engano.
+          </p>
+          <p>Confira se o item realmente é um EPI antes de incluir na ficha.</p>
+        </div>
+      ),
+      confirmarLabel: 'Confirmar que é EPI e incluir',
+      cancelarLabel: 'Cancelar',
+      variante: 'perigo',
+    });
+    if (!ok) return;
+    const motivo = linhas[0]?.motivo ?? motivoPadrao(ultimaFicha?.funcao_id, funcaoId);
+    setLinhas(atual => [...atual, linhaSapForaDoBook({ codigo: m.materialCode, descricao: m.description }, historico, motivo)]);
+    toast.warning(`${m.description} (SAP ${m.materialCode}) incluído fora do Book de EPIs — informe o CA na linha e peça o cadastro ao SSMA.`);
     setBuscaEpi('');
   };
 
@@ -948,8 +967,9 @@ export default function NovaFichaEpi({ user, pessoaInicial, onVerFichas, onAbrir
                 const dias = ultima ? diasEntre(ultima.data_entrega, dataEntrega || hojeISO()) : null;
                 const variante = linha.variantes.find(v => v.id === linha.epiBookId);
                 const classe = linha.classificacao ? CLASSIFICACAO[linha.classificacao] : null;
+                const naoEpiAlerta = linha.foraDoBook && !variante;
                 return (
-                  <li key={linha.chave} className={`grid gap-3 py-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_auto_minmax(0,1fr)] lg:items-center ${linha.incluir ? '' : 'opacity-55'}`}>
+                  <li key={linha.chave} className={`grid gap-3 py-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_auto_minmax(0,1fr)] lg:items-center ${naoEpiAlerta ? 'rounded-r-xl border-l-4 border-l-amber-500 bg-amber-50/70 pl-3 pr-2 dark:bg-amber-950/25' : ''} ${linha.incluir ? '' : 'opacity-55'}`}>
                     <div className="flex items-start gap-3">
                       <input
                         type="checkbox"
@@ -963,23 +983,32 @@ export default function NovaFichaEpi({ user, pessoaInicial, onVerFichas, onAbrir
                           <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{linha.grupoEpi}</p>
                           {classe && <span className={`rounded-full border px-1.5 py-0.5 text-[10px] font-bold ${classe.cor}`}>{classe.rotulo}</span>}
                           {linha.foraDaMatriz && <span className="rounded-full border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] font-bold text-violet-700 dark:border-violet-800 dark:bg-violet-950/50 dark:text-violet-300">Fora da matriz</span>}
-                          {linha.foraDoBook && <span className="rounded-full border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-300">Não cadastrado no Book</span>}
+                          {linha.foraDoBook && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-50 px-1.5 py-0.5 text-[10px] font-bold text-red-700 dark:border-red-800 dark:bg-red-950/50 dark:text-red-300">
+                              <AlertTriangle className="h-3 w-3" /> Possível erro: fora do Book de EPIs
+                            </span>
+                          )}
                         </div>
                         {linha.condicaoUso && <p className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-400">{linha.condicaoUso}</p>}
-                        {linha.foraDoBook && !variante ? (
-                          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                            <label className="inline-flex items-center gap-1">
-                              CA
-                              <input
-                                value={linha.caSemBook ?? ''}
-                                onChange={e => atualizarLinha(linha.chave, { caSemBook: e.target.value || null })}
-                                placeholder="nº do CA"
-                                className="w-24 rounded-md border border-amber-300 bg-white px-1.5 py-0.5 text-xs text-slate-900 outline-none focus:border-amber-500 dark:border-amber-800 dark:bg-slate-900 dark:text-slate-100"
-                                aria-label={`CA de ${linha.grupoEpi}`}
-                              />
-                            </label>
-                            {linha.codigoSapSemBook && <span>SAP {linha.codigoSapSemBook}</span>}
-                            <span className="text-amber-700 dark:text-amber-400">Peça o cadastro no Book ao SSMA.</span>
+                        {naoEpiAlerta ? (
+                          <div className="mt-1 space-y-1">
+                            <p className="text-[11px] font-semibold text-amber-900 dark:text-amber-300">
+                              Item não consta no Book de EPIs — confira se realmente é um EPI (não peça/insumo comum).
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                              <label className="inline-flex items-center gap-1">
+                                CA
+                                <input
+                                  value={linha.caSemBook ?? ''}
+                                  onChange={e => atualizarLinha(linha.chave, { caSemBook: e.target.value || null })}
+                                  placeholder="nº do CA"
+                                  className="w-24 rounded-md border border-amber-300 bg-white px-1.5 py-0.5 text-xs text-slate-900 outline-none focus:border-amber-500 dark:border-amber-800 dark:bg-slate-900 dark:text-slate-100"
+                                  aria-label={`CA de ${linha.grupoEpi}`}
+                                />
+                              </label>
+                              {linha.codigoSapSemBook && <span>SAP {linha.codigoSapSemBook}</span>}
+                              <span className="text-amber-700 dark:text-amber-400">Peça o cadastro no Book ao SSMA.</span>
+                            </div>
                           </div>
                         ) : (
                           <p className="mt-0.5 text-[11px] text-slate-500">
@@ -1066,11 +1095,11 @@ export default function NovaFichaEpi({ user, pessoaInicial, onVerFichas, onAbrir
                 {resultadosSap.length > 0 && (
                   <>
                     <li className="border-t border-slate-100 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-800 dark:border-slate-800 dark:bg-amber-950/40 dark:text-amber-300">
-                      <AlertTriangle className="mr-1 inline h-3 w-3" /> Catálogo SAP — NÃO cadastrados no Book de EPIs
+                      <AlertTriangle className="mr-1 inline h-3 w-3" /> Catálogo SAP — NÃO cadastrados no Book de EPIs (atenção: pode não ser EPI)
                     </li>
                     {resultadosSap.map(m => (
                       <li key={m.materialCode}>
-                        <button type="button" onClick={() => adicionarEpiSap(m)} className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-amber-50 dark:hover:bg-amber-950/30">
+                        <button type="button" onClick={() => void adicionarEpiSap(m)} className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-amber-50 dark:hover:bg-amber-950/30">
                           <span className="min-w-0 truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{m.description}</span>
                           <span className="shrink-0 font-mono text-xs text-slate-500">SAP {m.materialCode}</span>
                         </button>

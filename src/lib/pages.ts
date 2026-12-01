@@ -813,10 +813,65 @@ export const FEATURE_FLAGS: PageDef[] = [
     label: 'ASE: Ver todas as solicitações (se desmarcado, vê apenas as próprias)',
     defaultRoles: ['admin', 'gestor', 'coordenador_suprimentos'],
   },
+  // Opções estratificadas do módulo SSMA (exibidas no card SSMA de Módulos de Acesso).
+  // Cadastros herdam o acesso ao hub `ssma` quando não há override; ações sensíveis
+  // (cancelar ficha de EPI, biometria, editar todos os RIDs) nascem fechadas (regra 3).
+  {
+    id: 'ssma_book_epis',
+    group: 'SSMA',
+    label: 'Book de EPIs (cadastro)',
+    defaultRoles: ['admin'],
+  },
+  {
+    id: 'ssma_epi_por_funcao',
+    group: 'SSMA',
+    label: 'EPI por função (matriz)',
+    defaultRoles: ['admin'],
+  },
   {
     id: 'ssma_rid_editar_todas',
-    group: 'SUBPERMISSÕES DE FORMULÁRIOS',
+    group: 'SSMA',
     label: 'RID: Editar todos os desvios (se desmarcado, edita apenas os criados pelo próprio usuário)',
+    defaultRoles: ['admin'],
+  },
+  // Relatório do RID (indicadores por setor e período, para apresentação).
+  // Nasce só para admin (regra 3); o SSMA recebe pela Gestão de Acessos.
+  {
+    id: 'ssma_rid_relatorio',
+    group: 'SSMA',
+    label: 'RID: Relatório de indicadores (abertos × fechados por setor e período)',
+    defaultRoles: ['admin'],
+  },
+  // Cancelar Ficha de EPI ou retirar item lançado por erro — checada também no banco
+  // (`ssma_ficha_epi_pode_cancelar`). Nasce desmarcada (regra 3): só admin ou liberado aqui.
+  {
+    id: 'ssma_ficha_epi_cancelar',
+    group: 'SSMA',
+    label: 'Ficha de EPI: cancelar ficha e retirar itens',
+    defaultRoles: [],
+  },
+  // Biometria (assinatura por digital — Fase 0: Laboratório). Lida com dado
+  // sensível (LGPD), então nasce só admin (regra 3). A Edge Function
+  // `biometria` confere a mesma chave em core_perfis.page_access.
+  {
+    id: 'ssma_biometria',
+    group: 'SSMA',
+    label: 'Biometria: laboratório do leitor de digital (piloto da assinatura por digital)',
+    defaultRoles: ['admin'],
+  },
+  // Assinatura por digital na Ficha de EPI e cadastro das digitais (Ficha de
+  // EPI e RH › Colaboradores). Dado sensível: nasce só admin (regra 3); a
+  // Edge Function `biometria` confere as mesmas chaves.
+  {
+    id: 'bio_assinar',
+    group: 'SSMA',
+    label: 'Ficha de EPI: assinar com a digital do colaborador (leitor biométrico)',
+    defaultRoles: ['admin'],
+  },
+  {
+    id: 'bio_cadastrar',
+    group: 'SSMA',
+    label: 'Biometria: cadastrar digitais de colaboradores (Ficha de EPI e RH)',
     defaultRoles: ['admin'],
   },
   // Geral › Pendências › Contingências do estoque: saídas que podem não chegar
@@ -848,38 +903,6 @@ export const FEATURE_FLAGS: PageDef[] = [
     id: 'sup_contratos_conversor_pdf',
     group: 'SUPRIMENTOS',
     label: 'Contratos: aba Conversor PDF (PDF para Markdown gratuito e local)',
-    defaultRoles: ['admin'],
-  },
-  // Relatório do RID (indicadores por setor e período, para apresentação).
-  // Nasce só para admin (regra 4); o SSMA recebe pela Gestão de Acessos.
-  {
-    id: 'ssma_rid_relatorio',
-    group: 'SUBPERMISSÕES DE FORMULÁRIOS',
-    label: 'RID: Relatório de indicadores (abertos × fechados por setor e período)',
-    defaultRoles: ['admin'],
-  },
-  // Biometria (assinatura por digital — Fase 0: Laboratório). Lida com dado
-  // sensível (LGPD), então nasce só admin (regra 4). A Edge Function
-  // `biometria` confere a mesma chave em core_perfis.page_access.
-  {
-    id: 'ssma_biometria',
-    group: 'SUBPERMISSÕES DE FORMULÁRIOS',
-    label: 'SSMA: Biometria — laboratório do leitor de digital (piloto da assinatura por digital)',
-    defaultRoles: ['admin'],
-  },
-  // Assinatura por digital na Ficha de EPI e cadastro das digitais (Ficha de
-  // EPI e RH › Colaboradores). Dado sensível: nasce só admin (regra 4); a
-  // Edge Function `biometria` confere as mesmas chaves.
-  {
-    id: 'bio_assinar',
-    group: 'SUBPERMISSÕES DE FORMULÁRIOS',
-    label: 'Ficha de EPI: assinar com a digital do colaborador (leitor biométrico)',
-    defaultRoles: ['admin'],
-  },
-  {
-    id: 'bio_cadastrar',
-    group: 'SUBPERMISSÕES DE FORMULÁRIOS',
-    label: 'Biometria: cadastrar digitais de colaboradores (Ficha de EPI e RH)',
     defaultRoles: ['admin'],
   },
 ];
@@ -947,6 +970,12 @@ export function canGerenciarTreinamentos(user: Profile): boolean {
 export function canValidarKaizen(user: Profile): boolean {
   if (user.roles.includes('admin')) return true;
   return user.page_access?.['plan_kaizen_validar'] === true;
+}
+
+/** Admin ou quem recebeu a flag: cancela Ficha de EPI ou retira item avulso. */
+export function canCancelarFichaEpi(user: Profile): boolean {
+  if (user.roles.includes('admin')) return true;
+  return user.page_access?.['ssma_ficha_epi_cancelar'] === true;
 }
 
 const ALL_ENTRIES: PageDef[] = [...PAGES, ...FEATURE_FLAGS];
@@ -1023,7 +1052,17 @@ export function canAccessPage(user: Profile, pageId: string): boolean {
     return user.page_access?.sup_pendencias_processamento ?? isUserSetorSuprimentos(user);
   }
 
-  if (pageId === 'ssma') return canAccessFormGroup(user, 'ssma');
+  if (pageId === 'ssma') {
+    const override = user.page_access?.ssma;
+    return override ?? canAccessFormGroup(user, 'ssma');
+  }
+
+  // Cadastros do módulo SSMA: acompanham o acesso ao hub `ssma` por padrão,
+  // salvo liberação ou bloqueio individual na Gestão de Acessos.
+  if (pageId === 'ssma_book_epis' || pageId === 'ssma_epi_por_funcao') {
+    const override = user.page_access?.[pageId];
+    return override ?? canAccessPage(user, 'ssma');
+  }
 
   // O plano é uma ferramenta operacional do módulo: quem já recebeu o hub de
   // Produção a enxerga, salvo bloqueio explícito nesta página pelo admin.

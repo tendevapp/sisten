@@ -125,8 +125,8 @@ export interface DadosEvidencia {
   /** SHA-256 do PDF da ficha ANTES desta página e do selo. */
   hashFicha: string;
   impressaoSelo: string;
+  /** Leitura e cadastro: NÃO são desenhados (o PDF leva o selo e os hashes). */
   assinaturaPng: Uint8Array;
-  /** Imagens do cadastro; vazio = só a leitura (o cadastro fica no bucket privado). */
   cadastroPng: Uint8Array[];
   dedo?: number | null;
 }
@@ -197,31 +197,34 @@ export async function anexarEvidencia(pdfFicha: Uint8Array, d: DadosEvidencia): 
   linha('Operador', d.operador);
   linha('Estação / leitor', `${d.estacao} · ${d.leitorUid}`);
 
-  secao('Imagens da digital');
-  const desenhar = async (png: Uint8Array, x: number, yTopo: number, w: number, rotulo: string) => {
-    const img = await doc.embedPng(png);
-    const esc = Math.min(w / img.width, w / img.height);
-    const iw = img.width * esc, ih = img.height * esc;
-    page.drawRectangle({ x, y: yTopo - w, width: w, height: w, borderColor: CINZA, borderWidth: 0.5 });
-    page.drawImage(img, { x: x + (w - iw) / 2, y: yTopo - w + (w - ih) / 2, width: iw, height: ih });
-    t(rotulo, x, yTopo - w - 10, 7.5, font, CINZA);
-  };
-  await desenhar(d.assinaturaPng, M, y, 150, 'Leitura da ASSINATURA');
-  const xCad = M + 170;
-  const ladoCad = (595.28 - M - xCad - 3 * 8) / 4;
-  t('Cadastro (referência)', xCad, y + 2, 8, bold);
-  if (!d.cadastroPng.length) {
-    [
-      `Comparada com ${c.escoresPorAmostra.length} amostra(s) do cadastro do colaborador.`,
-      `Escores por amostra: ${c.escoresPorAmostra.join(', ')}.`,
-      'As imagens do cadastro ficam guardadas no SISTEN (área restrita)',
-      'e são apresentadas em caso de perícia.',
-    ].forEach((l, i) => t(l, xCad, y - 14 - i * 11, 8));
-  }
-  for (let i = 0; i < d.cadastroPng.length && i < 4; i++) {
-    await desenhar(d.cadastroPng[i], xCad + i * (ladoCad + 8), y - 10, ladoCad, `Amostra ${i + 1} · escore ${c.escoresPorAmostra[i] ?? '-'}`);
-  }
-  y -= 150 + 26;
+  // Selo no lugar da imagem: a digital não circula no PDF. A leitura e as
+  // amostras do cadastro ficam no bucket privado (perícia); o SHA-256 da
+  // leitura, em Integridade, liga este selo à imagem guardada.
+  secao('Selo da assinatura');
+  const VERDE_SELO = rgb(0.02, 0.42, 0.25);
+  const linhasSelo = [
+    { s: `ASSINADO POR BIOMETRIA · SELO SISTEN${d.teste ? ' · TESTE' : ''}`, f: bold, size: 9 },
+    { s: d.colaborador, f: bold, size: 14 },
+    { s: `${dataHoraBR(d.verificadoEm).replace('(UTC-3)', '(Brasília)')}`, f: font, size: 9 },
+    { s: `${d.dedo ? `${NOME_DEDO[d.dedo] ?? d.dedo} · ` : ''}escore ${c.escore} (mínimo ${c.limiar}) · ficha ${d.fichaCodigo}`, f: font, size: 8 },
+  ];
+  const larguraSelo = Math.min(595.28 - 2 * M, Math.max(...linhasSelo.map((l) => l.f.widthOfTextAtSize(l.s, l.size))) + 40);
+  const alturaSelo = 78;
+  const xSelo = (595.28 - larguraSelo) / 2;
+  const topo = y + 8;
+  page.drawRectangle({ x: xSelo, y: topo - alturaSelo, width: larguraSelo, height: alturaSelo, borderColor: VERDE_SELO, borderWidth: 2 });
+  page.drawRectangle({ x: xSelo + 3, y: topo - alturaSelo + 3, width: larguraSelo - 6, height: alturaSelo - 6, borderColor: VERDE_SELO, borderWidth: 0.5 });
+  // Linhas de base fixas: título, nome (maior), data/hora, dedo/escore.
+  const bases = [15, 36, 53, 67];
+  linhasSelo.forEach((l, i) => {
+    const w = l.f.widthOfTextAtSize(l.s, l.size);
+    page.drawText(l.s, { x: (595.28 - w) / 2, y: topo - bases[i], size: l.size, font: l.f, color: VERDE_SELO });
+  });
+  y = topo - alturaSelo - 12;
+  t(`Comparada com ${c.escoresPorAmostra.length} amostra(s) do cadastro (escores: ${c.escoresPorAmostra.join(', ')}). As imagens da leitura e do`, M, y, 7.5, font, CINZA);
+  y -= 10;
+  t('cadastro ficam guardadas no SISTEN, em área restrita, e são apresentadas em caso de perícia.', M, y, 7.5, font, CINZA);
+  y -= 16;
 
   secao('Integridade');
   const hashBloco = (rot: string, h: string) => {

@@ -91,6 +91,9 @@ async function identidadeSelo(prefixo: 'SELO' | 'SELO_TESTE'): Promise<{ identid
   const chave = Deno.env.get(`${prefixo}_CHAVE`);
   const cert = Deno.env.get(`${prefixo}_CERTIFICADO`);
   if (chave && cert) return { identidade: { chavePkcs8: base64ParaBytes(chave), certificadoDer: base64ParaBytes(cert) }, provisoria: false };
+  // Laboratório sem identidade própria de teste: usa a definitiva (o PDF de
+  // teste já diz "DOCUMENTO DE TESTE — SEM VALIDADE").
+  if (prefixo === 'SELO_TESTE') return identidadeSelo('SELO');
   temporaria ??= gerarIdentidadeSelo({ nome: 'SISTEN — SELO PROVISÓRIO (certificado não publicado)', organizacao: 'TEN', unidade: 'SISTEN', validadeAnos: 1 });
   return { identidade: await temporaria, provisoria: true };
 }

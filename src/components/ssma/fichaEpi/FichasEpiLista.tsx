@@ -7,13 +7,13 @@
  */
 
 import { useEffect, useState } from 'react';
-import { ClipboardList, FileUser, Loader2, Search } from 'lucide-react';
+import { ClipboardList, FileUser, History, Loader2, Search, X } from 'lucide-react';
 import { TableCardRow, TableCards, TableDesktop } from '../../ui/DataTable';
 import { useToast } from '../../ui/Toast';
 import type { Profile } from '../../../types';
 import FichaEpiDetalheModal from './FichaEpiDetalheModal';
-import { formatarDataBR, formatarQuantidade } from '../../../lib/fichaEpi';
-import { listarExtraordinariasDasFichas, listarFichas, mensagemErroFichaEpi, type SsmaFichaEpi } from '../../../lib/ssmaFichaEpiApi';
+import { formatarDataBR, formatarDataHoraBrasilia, formatarQuantidade } from '../../../lib/fichaEpi';
+import { listarExtraordinariasDasFichas, listarFichas, listarLogsFichaEpi, mensagemErroFichaEpi, type SsmaFichaEpi, type SsmaFichaEpiLog } from '../../../lib/ssmaFichaEpiApi';
 
 interface Props {
   user: Profile;
@@ -69,6 +69,30 @@ export default function FichasEpiLista({ user, buscaInicial = '' }: Props) {
   // Fichas com item que saiu por extraordinária (sem saldo na entrega): só filtro, a ficha não mostra.
   const [comExtraordinaria, setComExtraordinaria] = useState<Set<string>>(new Set());
   const [soExtraordinarias, setSoExtraordinarias] = useState(false);
+  const [logAberto, setLogAberto] = useState(false);
+  const [logs, setLogs] = useState<SsmaFichaEpiLog[]>([]);
+  const [carregandoLogs, setCarregandoLogs] = useState(false);
+  const [buscaLog, setBuscaLog] = useState('');
+
+  const abrirLogs = async () => {
+    setLogAberto(true);
+    setCarregandoLogs(true);
+    try {
+      setLogs(await listarLogsFichaEpi({ limite: 200 }));
+    } catch (erro) {
+      toast.error(mensagemErroFichaEpi(erro));
+    } finally {
+      setCarregandoLogs(false);
+    }
+  };
+
+  const logsFiltrados = logs.filter(l => {
+    const t = buscaLog.trim().toLowerCase();
+    if (!t) return true;
+    return [l.ficha_codigo, l.colaborador_nome, l.colaborador_registro, l.item_resumo, l.motivo, l.por_nome]
+      .filter(Boolean)
+      .some(v => String(v).toLowerCase().includes(t));
+  });
 
   useEffect(() => {
     let vivo = true;
@@ -102,11 +126,20 @@ export default function FichasEpiLista({ user, buscaInicial = '' }: Props) {
 
   return (
     <div className="space-y-4">
-      <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <Search className="h-4 w-4 text-slate-500" />
-        <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar por colaborador, matrícula, código da ficha ou função" className="w-full bg-transparent py-2.5 text-sm outline-none" />
-        {carregando && <Loader2 className="h-4 w-4 animate-spin text-slate-500" />}
-      </label>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <label className="flex flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <Search className="h-4 w-4 text-slate-500" />
+          <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar por colaborador, matrícula, código da ficha ou função" className="w-full bg-transparent py-2.5 text-sm outline-none" />
+          {carregando && <Loader2 className="h-4 w-4 animate-spin text-slate-500" />}
+        </label>
+        <button
+          type="button"
+          onClick={() => void abrirLogs()}
+          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 shadow-sm hover:border-emerald-300 hover:text-emerald-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-emerald-700 cursor-pointer"
+        >
+          <History className="h-4 w-4" /> Log de cancelamentos
+        </button>
+      </div>
 
       {(extraordinarias.length > 0 || soExtraordinarias) && (
         <div className="flex flex-wrap items-center gap-2">
@@ -226,6 +259,79 @@ export default function FichasEpiLista({ user, buscaInicial = '' }: Props) {
           onClose={() => setAberta(null)}
           onAlterada={() => carregar(busca)}
         />
+      )}
+
+      {logAberto && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-3" onMouseDown={e => { if (e.target === e.currentTarget) setLogAberto(false); }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="titulo-log-ficha-epi" className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-2xl bg-white p-4 shadow-2xl sm:p-5 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+              <div>
+                <h3 id="titulo-log-ficha-epi" className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-50">
+                  <History className="h-4 w-4 text-emerald-600" /> Log de cancelamentos e retiradas de itens
+                </h3>
+                <p className="text-xs text-slate-500">Registro imutável de fichas canceladas e itens retirados na Ficha de EPI.</p>
+              </div>
+              <button type="button" onClick={() => setLogAberto(false)} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Fechar">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-3">
+              <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/60 px-3 dark:border-slate-700 dark:bg-slate-800/60">
+                <Search className="h-3.5 w-3.5 text-slate-500" />
+                <input
+                  value={buscaLog}
+                  onChange={e => setBuscaLog(e.target.value)}
+                  placeholder="Filtrar por código, colaborador, item, motivo ou responsável..."
+                  className="w-full bg-transparent py-2 text-xs outline-none"
+                />
+              </label>
+            </div>
+
+            <div className="mt-3 flex-1 overflow-y-auto pr-1">
+              {carregandoLogs ? (
+                <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-emerald-600" /></div>
+              ) : logsFiltrados.length === 0 ? (
+                <p className="py-12 text-center text-xs text-slate-500">Nenhum registro de cancelamento ou retirada de item encontrado.</p>
+              ) : (
+                <ul className="divide-y divide-slate-100 text-xs dark:divide-slate-800">
+                  {logsFiltrados.map(log => (
+                    <li key={log.id} className="py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            log.operacao === 'cancelar_ficha'
+                              ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                          }`}>
+                            {log.operacao === 'cancelar_ficha' ? 'Ficha cancelada' : 'Item retirado'}
+                          </span>
+                          <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">{log.ficha_codigo}</span>
+                          {log.colaborador_nome && (
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">
+                              · {log.colaborador_nome}{log.colaborador_registro ? ` (${log.colaborador_registro})` : ''}
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          {formatarDataHoraBrasilia(log.created_at)} · {log.por_nome || log.por_id}
+                        </span>
+                      </div>
+                      {log.item_resumo && (
+                        <p className="mt-1 font-medium text-slate-700 dark:text-slate-200">
+                          Item: {log.item_resumo}
+                        </p>
+                      )}
+                      <p className="mt-0.5 text-slate-600 dark:text-slate-300">
+                        <span className="font-semibold">Motivo:</span> {log.motivo}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

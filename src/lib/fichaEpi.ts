@@ -70,8 +70,6 @@ export const ROTULO_ASSINATURA_FICHA_FISICA = 'Ass. Ficha Física';
 /** Entrega lançada sem a assinatura do colaborador — sai no lugar da imagem até ele assinar. */
 export const ROTULO_ASSINATURA_PENDENTE = 'ASSINATURA PENDENTE';
 
-/** Ficha assinada com a digital: não há imagem (digital é dado sensível); o comprovante selado fica no SISTEN. */
-export const ROTULO_ASSINATURA_BIOMETRIA = 'ASSINADO POR DIGITAL';
 
 export type MotivoMed = 1 | 2 | 3 | 4;
 
@@ -116,6 +114,27 @@ export function formatarDataBR(dataISO?: string | null): string {
   const [ano, mes, dia] = dataISO.slice(0, 10).split('-');
   return dia && mes && ano ? `${dia}/${mes}/${ano}` : dataISO;
 }
+
+/**
+ * "01/12/2026 07:18:54" no horário de Brasília (UTC-3, sem horário de verão
+ * desde 2019), qualquer que seja o fuso do aparelho — é o que vai no selo.
+ */
+export function formatarDataHoraBrasilia(iso?: string | null): string {
+  if (!iso) return '';
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return '';
+  const b = new Date(t - 3 * 3600_000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(b.getUTCDate())}/${p(b.getUTCMonth() + 1)}/${b.getUTCFullYear()} ${p(b.getUTCHours())}:${p(b.getUTCMinutes())}:${p(b.getUTCSeconds())}`;
+}
+
+/** Código curto do selo (8 primeiros caracteres do registro da assinatura biométrica). */
+export function codigoSeloBiometria(assinaturaId?: string | null): string {
+  return (assinaturaId ?? '').replace(/-/g, '').slice(0, 8).toUpperCase();
+}
+
+/** Título do selo que substitui a imagem quando a ficha é assinada por digital. */
+export const TITULO_SELO_BIOMETRIA = 'ASSINADO POR BIOMETRIA';
 
 /** "hoje", "ontem", "há 12 dias" — texto do histórico na montagem da ficha. */
 export function textoHaQuantosDias(dias: number): string {

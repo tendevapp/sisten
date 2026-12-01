@@ -589,7 +589,8 @@ function fichaDeTeste(nome: string, registro: string, assinaturaPng: string): Ss
   return {
     id, codigo, pessoa_id: 'teste', registro, nome, cargo_rh: null, setor: 'TESTE',
     funcao_id: 'teste', funcao_nome: 'FUNÇÃO DE TESTE', data_admissao: null, data_demissao: null,
-    data_entrega: iso, assinatura_colaborador: `data:image/png;base64,${assinaturaPng}`,
+    // Como a ficha real assinada por digital: selo no lugar da imagem.
+    data_entrega: iso, assinatura_tipo: 'biometria', assinatura_biometrica_id: `teste-${assinaturaPng.length}`,
     assinado_em: agora.toISOString(), assinatura_pendente: false, origem: 'DIGITAL',
     observacoes: 'FICHA DE TESTE — SEM VALIDADE', status: 'ATIVA', cancelamento_motivo: null,
     cancelado_por_nome: null, cancelado_em: null, criado_por: 'teste', criado_por_nome: null,

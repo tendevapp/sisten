@@ -8,28 +8,32 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Ban, FileDown, Fingerprint, Loader2, PenTool, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, Ban, FileDown, Fingerprint, History, Loader2, PenTool, ShieldCheck, Trash2, X } from 'lucide-react';
 import { useToast } from '../../ui/Toast';
 import type { Profile } from '../../../types';
 import FichaEpiDocumento from './FichaEpiDocumento';
-import { formatarDataBR, hojeISO, type LinhaGradeFichaEpi } from '../../../lib/fichaEpi';
+import { formatarDataBR, formatarDataHoraBrasilia, hojeISO, type LinhaGradeFichaEpi } from '../../../lib/fichaEpi';
 import {
   assinarFichaEpi,
   buscarCadastroRhColaborador,
   cancelarFichaEpi,
   listarFichasDoColaborador,
+  listarLogsFichaEpi,
   mensagemErroFichaEpi,
   registrarDevolucaoEpi,
+  removerItemFichaEpi,
   type CadastroRhColaborador,
   type SsmaFichaEpi,
+  type SsmaFichaEpiLog,
 } from '../../../lib/ssmaFichaEpiApi';
 import FichaEpiColaboradorResumo from './FichaEpiColaboradorResumo';
 import SignaturePadModal from '../../portaria/SignaturePadModal';
 import FichaEpiPdfPreview from './FichaEpiPdfPreview';
 import { confirmar } from '../../../lib/confirmar';
-import { canAccessPage } from '../../../lib/pages';
+import { canAccessPage, canCancelarFichaEpi } from '../../../lib/pages';
 import AssinaturaDigitalModal from '../../biometria/AssinaturaDigitalModal';
 import { baixarComprovanteBiometria } from '../../../lib/biometria/api';
+import { localDb } from '../../../db/localDb';
 
 interface Props {
   user: Profile;
@@ -51,6 +55,8 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
   const [previewPdf, setPreviewPdf] = useState<SsmaFichaEpi[] | null>(null);
   const [devolucao, setDevolucao] = useState<{ linha: LinhaGradeFichaEpi; data: string; observacao: string } | null>(null);
   const [cancelando, setCancelando] = useState<string | null>(null);
+  const [removendoItem, setRemovendoItem] = useState<{ linha: LinhaGradeFichaEpi; motivo: string } | null>(null);
+  const [logs, setLogs] = useState<SsmaFichaEpiLog[]>([]);
   const [processando, setProcessando] = useState(false);
   // 'uma' = só a ficha aberta; 'todas' = todas as pendentes do colaborador com a mesma assinatura.
   const [assinando, setAssinando] = useState<false | 'uma' | 'todas'>(false);
@@ -59,6 +65,7 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
   const [baixandoComprovante, setBaixandoComprovante] = useState(false);
   const podeAssinarDigital = canAccessPage(user, 'bio_assinar');
   const podeCadastrarDigital = canAccessPage(user, 'bio_cadastrar');
+  const temPermissaoCancelar = canCancelarFichaEpi(user);
 
   const [cadastro, setCadastro] = useState<CadastroRhColaborador | null>(null);
 
@@ -72,6 +79,13 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
       ]);
       setFichas(lista);
       setCadastro(rh);
+      if (lista.length > 0) {
+        listarLogsFichaEpi({ fichaIds: lista.map(f => f.id) })
+          .then(setLogs)
+          .catch(() => setLogs([]));
+      } else {
+        setLogs([]);
+      }
     } catch (erro) {
       toast.error(mensagemErroFichaEpi(erro));
     } finally {
@@ -82,15 +96,18 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
   useEffect(() => { carregar(); }, [pessoaId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    const aoTeclar = (e: KeyboardEvent) => { if (e.key === 'Escape' && !devolucao && cancelando === null && !previewPdf) onClose(); };
+    const aoTeclar = (e: KeyboardEvent) => { if (e.key === 'Escape' && !devolucao && cancelando === null && !removendoItem && !previewPdf) onClose(); };
     document.addEventListener('keydown', aoTeclar);
     return () => document.removeEventListener('keydown', aoTeclar);
-  }, [onClose, devolucao, cancelando, previewPdf]);
+  }, [onClose, devolucao, cancelando, removendoItem, previewPdf]);
 
   const fichaAberta = fichas.find(f => f.id === fichaId) ?? null;
   const exibidas = escopo === 'entrega' && fichaAberta ? [fichaAberta] : fichas;
   const referencia = fichaAberta ?? fichas[0] ?? null;
-  const podeCancelar = !!fichaAberta && fichaAberta.status === 'ATIVA' && (user.roles.includes('admin') || fichaAberta.criado_por === user.id);
+  const podeCancelar = temPermissaoCancelar && !!fichaAberta && fichaAberta.status === 'ATIVA';
+  const idsExibidas = new Set(exibidas.map(f => f.id));
+  const logsExibidos = logs.filter(l => idsExibidas.has(l.ficha_id));
+  const fichaDoItemRemovendo = removendoItem ? fichas.find(f => f.id === removendoItem.linha.fichaId) ?? null : null;
 
   const salvarDevolucao = async () => {
     if (!devolucao) return;
@@ -170,9 +187,54 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
     }
     setProcessando(true);
     try {
-      await cancelarFichaEpi(fichaAberta.id, cancelando);
-      toast.success(`Ficha ${fichaAberta.codigo} cancelada. Ela sai da análise de consumo; a requisição e a retirada ainda não exportadas saem junto (as já exportadas aparecem nas Contingências para estorno).`);
+      const motivo = cancelando.trim();
+      await cancelarFichaEpi(fichaAberta.id, motivo);
+      localDb.logActivity(
+        user.id,
+        'SSMA - Ficha de EPI',
+        'Cancelar Ficha',
+        `Cancelou ficha ${fichaAberta.codigo} de ${fichaAberta.nome} (${fichaAberta.registro}). Motivo: ${motivo}`,
+      );
+      toast.success(`Ficha ${fichaAberta.codigo} cancelada e registrada no log. Ela sai da análise de consumo; a requisição e a retirada ainda não exportadas saem junto (as já exportadas aparecem nas Contingências para estorno).`);
       setCancelando(null);
+      await carregar();
+      onAlterada();
+    } catch (erro) {
+      toast.error(mensagemErroFichaEpi(erro));
+    } finally {
+      setProcessando(false);
+    }
+  };
+
+  const confirmarRemocaoItem = async () => {
+    if (!removendoItem || !removendoItem.motivo.trim()) {
+      toast.error('Informe o motivo para retirar o item.');
+      return;
+    }
+    setProcessando(true);
+    try {
+      const motivo = removendoItem.motivo.trim();
+      const res = await removerItemFichaEpi(removendoItem.linha.itemId, motivo);
+      const colaboradorNome = fichaDoItemRemovendo?.nome || referencia?.nome || '';
+      localDb.logActivity(
+        user.id,
+        'SSMA - Ficha de EPI',
+        res.ficha_cancelada ? 'Cancelar Ficha' : 'Retirar Item',
+        res.ficha_cancelada
+          ? `Retirou único item "${removendoItem.linha.descricao}" e cancelou a ficha ${res.ficha_codigo} (${colaboradorNome}). Motivo: ${motivo}`
+          : `Retirou item "${removendoItem.linha.descricao}" (qtd ${removendoItem.linha.quantidade}) da ficha ${res.ficha_codigo} (${colaboradorNome}). Motivo: ${motivo}`,
+      );
+      const extras: string[] = [];
+      if (res.atualizadas.length) extras.push(`baixa(s) ajustada(s): ${res.atualizadas.join(', ')}`);
+      if (res.excluidas.length) extras.push(`baixa(s) excluída(s): ${res.excluidas.join(', ')}`);
+      if (res.estorno.length) extras.push(`já exportada(s), pedir estorno: ${res.estorno.join(', ')}`);
+      const sufixo = extras.length ? ` (${extras.join('; ')}).` : '.';
+      if (res.ficha_cancelada) {
+        toast.success(`Único item retirado — ficha ${res.ficha_codigo} cancelada e registrada no log.`);
+      } else {
+        toast.success(`Item "${removendoItem.linha.descricao}" retirado da ficha ${res.ficha_codigo} e registrado no log${sufixo}`);
+      }
+      setRemovendoItem(null);
       await carregar();
       onAlterada();
     } catch (erro) {
@@ -280,6 +342,7 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
                 mostrarAssinatura={mostrarAssinatura}
                 onRegistrarDevolucao={linha => setDevolucao({ linha, data: hojeISO(), observacao: '' })}
                 onDesfazerDevolucao={desfazerDevolucao}
+                onRemoverItem={temPermissaoCancelar ? linha => setRemovendoItem({ linha, motivo: '' }) : undefined}
               />
             ) : (
               <p className="py-10 text-center text-sm text-slate-500">Nenhuma ficha ativa para este colaborador.</p>
@@ -288,6 +351,39 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
             {exibidas.some(f => f.observacoes) && (
               <div className="mt-3 space-y-1 text-xs text-slate-600 dark:text-slate-300">
                 {exibidas.filter(f => f.observacoes).map(f => <p key={f.id}><span className="font-bold">{f.codigo}:</span> {f.observacoes}</p>)}
+              </div>
+            )}
+
+            {logsExibidos.length > 0 && (
+              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+                <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                  <History className="h-3.5 w-3.5" /> Log de cancelamentos e retiradas ({logsExibidos.length})
+                </h3>
+                <ul className="mt-2 divide-y divide-slate-200/80 text-xs dark:divide-slate-700/70">
+                  {logsExibidos.map(log => (
+                    <li key={log.id} className="py-2 first:pt-0 last:pb-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            log.operacao === 'cancelar_ficha'
+                              ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                          }`}>
+                            {log.operacao === 'cancelar_ficha' ? 'Ficha cancelada' : 'Item retirado'}
+                          </span>
+                          <span className="font-mono font-bold text-slate-700 dark:text-slate-200">{log.ficha_codigo}</span>
+                          {log.item_resumo && <span className="font-semibold text-slate-800 dark:text-slate-100">· {log.item_resumo}</span>}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          {formatarDataHoraBrasilia(log.created_at)} · {log.por_nome || log.por_id}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-slate-600 dark:text-slate-300">
+                        <span className="font-semibold">Motivo:</span> {log.motivo}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
           </>
@@ -345,12 +441,56 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
           <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/40 p-4">
             <div role="dialog" aria-modal="true" className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900">
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-50">Cancelar ficha {fichaAberta.codigo}</h3>
-              <p className="mt-1 text-xs text-slate-500">A ficha continua registrada, marcada como cancelada, e deixa de contar no consumo.</p>
+              <p className="mt-1 text-xs text-slate-500">A ficha continua registrada, marcada como cancelada, sai do consumo e o cancelamento fica salvo no log.</p>
               <textarea autoFocus value={cancelando} onChange={e => setCancelando(e.target.value)} rows={3} placeholder="Motivo do cancelamento" className="mt-3 w-full rounded-lg border border-slate-200 p-2 text-sm dark:border-slate-700 dark:bg-slate-800" />
               <div className="mt-4 flex justify-end gap-2">
                 <button type="button" onClick={() => setCancelando(null)} className="rounded-lg px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">Voltar</button>
                 <button type="button" disabled={processando || !cancelando.trim()} onClick={confirmarCancelamento} className={`${botao} bg-red-600 text-white hover:bg-red-700`}>
                   {processando && <Loader2 className="h-4 w-4 animate-spin" />} Cancelar ficha
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {removendoItem && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/40 p-4">
+            <div role="dialog" aria-modal="true" className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900">
+              <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-50">
+                <Trash2 className="h-4 w-4 text-red-600" /> Retirar item da ficha {fichaDoItemRemovendo?.codigo || ''}
+              </h3>
+              <p className="mt-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200">
+                <strong>{removendoItem.linha.descricao}</strong> · qtd {removendoItem.linha.quantidade}
+                {removendoItem.linha.ca ? ` · CA ${removendoItem.linha.ca}` : ''} · entregue em {formatarDataBR(removendoItem.linha.dataEntrega)}
+              </p>
+              {fichaDoItemRemovendo && fichaDoItemRemovendo.itens.length <= 1 && (
+                <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-xs font-semibold text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  Este é o único item da ficha — ao retirar, a ficha inteira será cancelada.
+                </p>
+              )}
+              {fichaDoItemRemovendo && !fichaDoItemRemovendo.assinatura_pendente && (
+                <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  Esta ficha já está assinada. A retirada ficará gravada no log de auditoria com seu nome, data/hora e motivo.
+                </p>
+              )}
+              <p className="mt-2 text-xs text-slate-500">
+                O item sai da ficha e da análise de consumo; baixas de estoque ainda não exportadas são ajustadas automaticamente.
+              </p>
+              <textarea
+                autoFocus
+                value={removendoItem.motivo}
+                onChange={e => setRemovendoItem({ ...removendoItem, motivo: e.target.value })}
+                rows={3}
+                placeholder="Motivo da retirada (ex.: lançado por erro, não é EPI)"
+                className="mt-3 w-full rounded-lg border border-slate-200 p-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+              />
+              <div className="mt-4 flex justify-end gap-2">
+                <button type="button" onClick={() => setRemovendoItem(null)} className="rounded-lg px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">Voltar</button>
+                <button type="button" disabled={processando || !removendoItem.motivo.trim()} onClick={confirmarRemocaoItem} className={`${botao} bg-red-600 text-white hover:bg-red-700`}>
+                  {processando && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {fichaDoItemRemovendo && fichaDoItemRemovendo.itens.length <= 1 ? 'Retirar e cancelar ficha' : 'Retirar item'}
                 </button>
               </div>
             </div>

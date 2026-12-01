@@ -47,6 +47,23 @@ describe('PDF da ficha de EPI', () => {
     expect(unica.nomeArquivo).toBe('ficha-epi-EPI-a-jose_da_silva.pdf');
   });
 
+  it('ficha assinada por digital sai com o selo, sem imagem', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error('sem logo no teste')) as any;
+
+    const biometrica: SsmaFichaEpi = {
+      ...ficha('bio', '2026-12-01', '12345', 'LUVA'),
+      assinatura_colaborador: undefined,
+      assinatura_tipo: 'biometria',
+      assinatura_biometrica_id: '1a2b3c4d-0000-0000-0000-000000000000',
+      assinado_em: '2026-12-01T10:18:54Z',
+    };
+    const pdf = await gerarFichaEpiPdf({ fichas: [biometrica], mostrarAssinatura: true });
+    expect(pdf.bytes.byteLength).toBeGreaterThan(1000);
+    // Nenhuma imagem embutida além do logo (que falha no teste): só o selo em texto.
+    expect(new TextDecoder('latin1').decode(pdf.bytes)).not.toMatch(/\/Subtype\s*\/Image/);
+  });
+
   it('gera o PDF de ficha em papel convertida (sem imagem de assinatura)', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     globalThis.fetch = vi.fn().mockRejectedValue(new Error('sem logo no teste')) as any;

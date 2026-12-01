@@ -18,7 +18,9 @@ import {
   MOTIVOS_MED,
   ROTULO_ASSINATURA_FICHA_FISICA,
   ROTULO_ASSINATURA_PENDENTE,
-  ROTULO_ASSINATURA_BIOMETRIA,
+  TITULO_SELO_BIOMETRIA,
+  codigoSeloBiometria,
+  formatarDataHoraBrasilia,
   TERMO_FICHA_EPI,
   formatarDataBR,
   linhasGradeFichaEpi,
@@ -147,6 +149,36 @@ function assinaturaNoRetangulo(page: PDFPage, img: PDFImage, x: number, yBase: n
   const w = img.width * escala;
   const h = img.height * escala;
   page.drawImage(img, { x: x + (largura - w) / 2, y: yBase + (altura - h) / 2, width: w, height: h });
+}
+
+const VERDE_SELO = rgb(0.02, 0.42, 0.25);
+
+/**
+ * Selo no lugar da imagem da assinatura quando a ficha foi assinada pela
+ * digital: nome, data e hora (Brasília) e o código do registro. Completo no
+ * termo, compacto na célula da tabela. A digital nunca vai para a ficha.
+ */
+function seloBiometria(page: PDFPage, ctx: Ctx, ficha: SsmaFichaEpi, x: number, yBase: number, largura: number, altura: number, compacto: boolean) {
+  const quando = formatarDataHoraBrasilia(ficha.assinado_em);
+  const codigo = codigoSeloBiometria(ficha.assinatura_biometrica_id);
+  if (compacto) {
+    const w = largura - 6, h = altura - 4;
+    page.drawRectangle({ x: x + 3, y: yBase + 2, width: w, height: h, borderColor: VERDE_SELO, borderWidth: 0.7 });
+    centralizado(page, ajustar(`DIGITAL · ${quando.slice(0, 16)}`, ctx.bold, 5.5, w - 4), x, largura, yBase + h - 5, 5.5, ctx.bold, VERDE_SELO);
+    centralizado(page, ajustar(ficha.nome, ctx.font, 5.5, w - 4), x, largura, yBase + 5, 5.5, ctx.font, VERDE_SELO);
+    return;
+  }
+  const linhas = [
+    { t: `${TITULO_SELO_BIOMETRIA} · SELO SISTEN`, f: ctx.bold, s: 6.5 },
+    { t: ficha.nome, f: ctx.bold, s: 9 },
+    { t: `${quando} (Brasília)${codigo ? ` · Cód. ${codigo}` : ''}`, f: ctx.font, s: 6.5 },
+  ];
+  const w = Math.min(largura, Math.max(...linhas.map(l => l.f.widthOfTextAtSize(textoPdf(l.t), l.s))) + 16);
+  const xBox = x + (largura - w) / 2;
+  page.drawRectangle({ x: xBox, y: yBase + 1, width: w, height: altura - 1, borderColor: VERDE_SELO, borderWidth: 1.2 });
+  centralizado(page, ajustar(linhas[0].t, linhas[0].f, linhas[0].s, w - 8), xBox, w, yBase + altura - 9, linhas[0].s, linhas[0].f, VERDE_SELO);
+  centralizado(page, ajustar(linhas[1].t, linhas[1].f, linhas[1].s, w - 8), xBox, w, yBase + altura - 20, linhas[1].s, linhas[1].f, VERDE_SELO);
+  centralizado(page, ajustar(linhas[2].t, linhas[2].f, linhas[2].s, w - 8), xBox, w, yBase + 4, linhas[2].s, linhas[2].f, VERDE_SELO);
 }
 
 function cabecalhoFormulario(page: PDFPage, ctx: Ctx, logo: PDFImage | null, yTopo: number): number {
@@ -289,11 +321,11 @@ export async function gerarFichaEpiPdf(params: {
   if (imgTermo) assinaturaNoRetangulo(page, imgTermo, xLinha, y + 1, wLinha, 34);
   else if (fisicaPorFicha.get(atual.id)) centralizado(page, ROTULO_ASSINATURA_FICHA_FISICA, xLinha, wLinha, y + 8, 9, fontBold, CINZA);
   else if (pendentePorFicha.get(atual.id)) centralizado(page, ROTULO_ASSINATURA_PENDENTE, xLinha, wLinha, y + 8, 9, fontBold, VERMELHO);
-  else if (biometriaPorFicha.get(atual.id)) centralizado(page, ROTULO_ASSINATURA_BIOMETRIA, xLinha, wLinha, y + 8, 9, fontBold, AZUL);
+  else if (biometriaPorFicha.get(atual.id)) seloBiometria(page, ctx, atual, xLinha, y + 1, wLinha, 34, false);
   page.drawLine({ start: { x: xLinha, y }, end: { x: xLinha + wLinha, y }, thickness: TRACO, color: PRETO });
   centralizado(page, 'Assinatura do Funcionário', xLinha, wLinha, y - 12, 9, font);
   if (imgTermo && atual.assinado_em) centralizado(page, `Assinado digitalmente em ${formatarDataBR(atual.assinado_em.slice(0, 10))}`, xLinha, wLinha, y - 22, 6.5, font, CINZA);
-  else if (biometriaPorFicha.get(atual.id) && atual.assinado_em) centralizado(page, `Digital conferida em ${formatarDataBR(atual.assinado_em.slice(0, 10))} - comprovante selado no SISTEN`, xLinha, wLinha, y - 22, 6.5, font, CINZA);
+  else if (biometriaPorFicha.get(atual.id)) centralizado(page, 'Comprovante selado com a evidência da digital guardado no SISTEN', xLinha, wLinha, y - 22, 6.5, font, CINZA);
   y -= 30;
   caixa(page, M, yTermoTopo, W, yTermoTopo - y);
   y -= 4;
@@ -320,7 +352,10 @@ export async function gerarFichaEpiPdf(params: {
         if (img) assinaturaNoRetangulo(page, img, XS[4] + 2, yl - ALTURA_LINHA + 1, LARGURAS[4] - 4, ALTURA_LINHA - 2);
         else if (fisicaPorFicha.get(linha.fichaId)) centralizado(page, ROTULO_ASSINATURA_FICHA_FISICA, XS[4], LARGURAS[4], yTexto, 6.5, fontBold, CINZA);
         else if (pendentePorFicha.get(linha.fichaId)) centralizado(page, ROTULO_ASSINATURA_PENDENTE, XS[4], LARGURAS[4], yTexto, 6.5, fontBold, VERMELHO);
-        else if (biometriaPorFicha.get(linha.fichaId)) centralizado(page, ROTULO_ASSINATURA_BIOMETRIA, XS[4], LARGURAS[4], yTexto, 6.5, fontBold, AZUL);
+        else if (biometriaPorFicha.get(linha.fichaId)) {
+          const fichaLinha = params.fichas.find(f => f.id === linha.fichaId);
+          if (fichaLinha) seloBiometria(page, ctx, fichaLinha, XS[4], yl - ALTURA_LINHA, LARGURAS[4], ALTURA_LINHA, true);
+        }
         centralizado(page, String(linha.motivo), XS[5], LARGURAS[5], yTexto, 7.5, font);
         if (linha.dataDevolucao) {
           centralizado(page, formatarDataBR(linha.dataDevolucao), XS[6], LARGURAS[6], yTexto, 6.5, font);
