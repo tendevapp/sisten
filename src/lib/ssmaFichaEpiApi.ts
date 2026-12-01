@@ -286,6 +286,31 @@ export async function cancelarFichaEpi(fichaId: string, motivo: string): Promise
   if (error) throw error;
 }
 
+export interface RqbExportadaBloqueio {
+  codigo: string;
+  doc_sap: string | null;
+  tipo: 'RQB' | 'RQB_RSS' | 'RSS' | 'RQB_REGULARIZACAO';
+}
+
+export interface SituacaoRqbItemFichaEpi {
+  bloqueada: boolean;
+  rqbs_exportadas: RqbExportadaBloqueio[];
+  rqbs_abertas: string[];
+  rss_abertas: string[];
+}
+
+export async function verificarSituacaoRqbItemFichaEpi(itemId: string): Promise<SituacaoRqbItemFichaEpi> {
+  const { data, error } = await rpc('ssma_ficha_epi_item_situacao_rqb', { p_item_id: itemId });
+  if (error) throw error;
+  const r = (data || {}) as Partial<SituacaoRqbItemFichaEpi>;
+  return {
+    bloqueada: !!r.bloqueada,
+    rqbs_exportadas: Array.isArray(r.rqbs_exportadas) ? r.rqbs_exportadas : [],
+    rqbs_abertas: Array.isArray(r.rqbs_abertas) ? r.rqbs_abertas : [],
+    rss_abertas: Array.isArray(r.rss_abertas) ? r.rss_abertas : [],
+  };
+}
+
 export async function removerItemFichaEpi(itemId: string, motivo: string): Promise<ResultadoRemoverItemFichaEpi> {
   const { data, error } = await rpc('ssma_ficha_epi_remover_item', { p_item_id: itemId, p_motivo: motivo });
   if (error) throw error;

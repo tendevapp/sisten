@@ -22,7 +22,9 @@ import {
   mensagemErroFichaEpi,
   registrarDevolucaoEpi,
   removerItemFichaEpi,
+  verificarSituacaoRqbItemFichaEpi,
   type CadastroRhColaborador,
+  type SituacaoRqbItemFichaEpi,
   type SsmaFichaEpi,
   type SsmaFichaEpiLog,
 } from '../../../lib/ssmaFichaEpiApi';
@@ -55,7 +57,13 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
   const [previewPdf, setPreviewPdf] = useState<SsmaFichaEpi[] | null>(null);
   const [devolucao, setDevolucao] = useState<{ linha: LinhaGradeFichaEpi; data: string; observacao: string } | null>(null);
   const [cancelando, setCancelando] = useState<string | null>(null);
-  const [removendoItem, setRemovendoItem] = useState<{ linha: LinhaGradeFichaEpi; motivo: string } | null>(null);
+  const [removendoItem, setRemovendoItem] = useState<{
+    linha: LinhaGradeFichaEpi;
+    motivo: string;
+    carregandoRqb: boolean;
+    situacaoRqb: SituacaoRqbItemFichaEpi | null;
+    erroRqb: string | null;
+  } | null>(null);
   const [logs, setLogs] = useState<SsmaFichaEpiLog[]>([]);
   const [processando, setProcessando] = useState(false);
   // 'uma' = só a ficha aberta; 'todas' = todas as pendentes do colaborador com a mesma assinatura.
@@ -206,8 +214,24 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
     }
   };
 
+  const iniciarRemocaoItem = (linha: LinhaGradeFichaEpi) => {
+    setRemovendoItem({ linha, motivo: '', carregandoRqb: true, situacaoRqb: null, erroRqb: null });
+    verificarSituacaoRqbItemFichaEpi(linha.itemId)
+      .then(situacao => {
+        setRemovendoItem(atual => (atual && atual.linha.itemId === linha.itemId
+          ? { ...atual, carregandoRqb: false, situacaoRqb: situacao }
+          : atual));
+      })
+      .catch(erro => {
+        setRemovendoItem(atual => (atual && atual.linha.itemId === linha.itemId
+          ? { ...atual, carregandoRqb: false, erroRqb: mensagemErroFichaEpi(erro) }
+          : atual));
+      });
+  };
+
   const confirmarRemocaoItem = async () => {
-    if (!removendoItem || !removendoItem.motivo.trim()) {
+    if (!removendoItem || removendoItem.carregandoRqb || removendoItem.situacaoRqb?.bloqueada) return;
+    if (!removendoItem.motivo.trim()) {
       toast.error('Informe o motivo para retirar o item.');
       return;
     }
@@ -342,7 +366,7 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
                 mostrarAssinatura={mostrarAssinatura}
                 onRegistrarDevolucao={linha => setDevolucao({ linha, data: hojeISO(), observacao: '' })}
                 onDesfazerDevolucao={desfazerDevolucao}
-                onRemoverItem={temPermissaoCancelar ? linha => setRemovendoItem({ linha, motivo: '' }) : undefined}
+                onRemoverItem={temPermissaoCancelar ? iniciarRemocaoItem : undefined}
               />
             ) : (
               <p className="py-10 text-center text-sm text-slate-500">Nenhuma ficha ativa para este colaborador.</p>
@@ -463,35 +487,83 @@ export default function FichaEpiDetalheModal({ user, pessoaId, fichaId, onClose,
                 <strong>{removendoItem.linha.descricao}</strong> · qtd {removendoItem.linha.quantidade}
                 {removendoItem.linha.ca ? ` · CA ${removendoItem.linha.ca}` : ''} · entregue em {formatarDataBR(removendoItem.linha.dataEntrega)}
               </p>
-              {fichaDoItemRemovendo && fichaDoItemRemovendo.itens.length <= 1 && (
-                <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-xs font-semibold text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  Este é o único item da ficha — ao retirar, a ficha inteira será cancelada.
+
+              {removendoItem.carregandoRqb ? (
+                <p className="mt-3 flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2.5 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300">
+                  <Loader2 className="h-4 w-4 animate-spin text-emerald-600" /> Verificando se a RQB deste item já foi exportada ao SAP…
                 </p>
-              )}
-              {fichaDoItemRemovendo && !fichaDoItemRemovendo.assinatura_pendente && (
-                <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  Esta ficha já está assinada. A retirada ficará gravada no log de auditoria com seu nome, data/hora e motivo.
+              ) : removendoItem.erroRqb ? (
+                <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                  Não foi possível consultar a RQB agora ({removendoItem.erroRqb}). A trava do banco continua ativa ao confirmar.
                 </p>
+              ) : removendoItem.situacaoRqb?.bloqueada ? (
+                <div className="mt-3 space-y-1.5 rounded-xl border border-red-300 bg-red-50 p-3 text-xs text-red-900 dark:border-red-800 dark:bg-red-950/50 dark:text-red-200">
+                  <p className="flex items-center gap-1.5 font-bold">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+                    Retirada bloqueada — RQB já exportada ao SAP
+                  </p>
+                  <p>
+                    Este item consta em baixa já exportada:{' '}
+                    <strong className="font-mono">
+                      {removendoItem.situacaoRqb.rqbs_exportadas
+                        .map(r => (r.doc_sap ? `${r.codigo} (SAP ${r.doc_sap})` : r.codigo))
+                        .join(', ')}
+                    </strong>.
+                  </p>
+                  <p className="font-semibold">
+                    Regularize/estorne ou reabra a baixa no Almoxarifado antes de retirar o item da ficha de EPI.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {removendoItem.situacaoRqb && (removendoItem.situacaoRqb.rqbs_abertas.length > 0 || removendoItem.situacaoRqb.rss_abertas.length > 0) && (
+                    <p className="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-2 text-xs text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-200">
+                      Este item também sairá automaticamente de{' '}
+                      <strong className="font-mono">
+                        {[...removendoItem.situacaoRqb.rqbs_abertas, ...removendoItem.situacaoRqb.rss_abertas].join(', ')}
+                      </strong>{' '}
+                      (ainda não exportada).
+                    </p>
+                  )}
+                  {fichaDoItemRemovendo && fichaDoItemRemovendo.itens.length <= 1 && (
+                    <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-xs font-semibold text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      Este é o único item da ficha — ao retirar, a ficha inteira será cancelada.
+                    </p>
+                  )}
+                  {fichaDoItemRemovendo && !fichaDoItemRemovendo.assinatura_pendente && (
+                    <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      Esta ficha já está assinada. A retirada ficará gravada no log de auditoria com seu nome, data/hora e motivo.
+                    </p>
+                  )}
+                  <p className="mt-2 text-xs text-slate-500">
+                    O item sai da ficha, da RQB ainda não exportada e da análise de consumo.
+                  </p>
+                  <textarea
+                    autoFocus
+                    value={removendoItem.motivo}
+                    onChange={e => setRemovendoItem({ ...removendoItem, motivo: e.target.value })}
+                    rows={3}
+                    placeholder="Motivo da retirada (ex.: lançado por erro, não é EPI)"
+                    className="mt-3 w-full rounded-lg border border-slate-200 p-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </>
               )}
-              <p className="mt-2 text-xs text-slate-500">
-                O item sai da ficha e da análise de consumo; baixas de estoque ainda não exportadas são ajustadas automaticamente.
-              </p>
-              <textarea
-                autoFocus
-                value={removendoItem.motivo}
-                onChange={e => setRemovendoItem({ ...removendoItem, motivo: e.target.value })}
-                rows={3}
-                placeholder="Motivo da retirada (ex.: lançado por erro, não é EPI)"
-                className="mt-3 w-full rounded-lg border border-slate-200 p-2 text-sm dark:border-slate-700 dark:bg-slate-800"
-              />
+
               <div className="mt-4 flex justify-end gap-2">
                 <button type="button" onClick={() => setRemovendoItem(null)} className="rounded-lg px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">Voltar</button>
-                <button type="button" disabled={processando || !removendoItem.motivo.trim()} onClick={confirmarRemocaoItem} className={`${botao} bg-red-600 text-white hover:bg-red-700`}>
-                  {processando && <Loader2 className="h-4 w-4 animate-spin" />}
-                  {fichaDoItemRemovendo && fichaDoItemRemovendo.itens.length <= 1 ? 'Retirar e cancelar ficha' : 'Retirar item'}
-                </button>
+                {!removendoItem.situacaoRqb?.bloqueada && (
+                  <button
+                    type="button"
+                    disabled={processando || removendoItem.carregandoRqb || !removendoItem.motivo.trim()}
+                    onClick={confirmarRemocaoItem}
+                    className={`${botao} bg-red-600 text-white hover:bg-red-700`}
+                  >
+                    {processando && <Loader2 className="h-4 w-4 animate-spin" />}
+                    {fichaDoItemRemovendo && fichaDoItemRemovendo.itens.length <= 1 ? 'Retirar e cancelar ficha' : 'Retirar item'}
+                  </button>
+                )}
               </div>
             </div>
           </div>
