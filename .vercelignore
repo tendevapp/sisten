@@ -1,5 +1,11 @@
 # Ignorar pastas que não fazem parte do build web frontend
-supabase/
+# Exceção: supabase/functions/_shared/nbis é importado por src/lib/biometria/motorNavegador.ts
+supabase/*
+!supabase/functions/
+supabase/functions/*
+!supabase/functions/_shared/
+supabase/functions/_shared/*
+!supabase/functions/_shared/nbis/
 .agents/
 .claude/
 .playwright-mcp/
