@@ -48,6 +48,7 @@ import type {
 import { gerarCodigoFormulario, proximoIndiceCodigo } from './codigosFormulario';
 import { apenasVigentes, marcarExcluido, marcarRestaurado, semExcluidos } from './softDelete';
 import { destinoDoLancamento } from './passagemPlantao';
+import { padronizarEmpresaTransporte } from './relatorioChegadasTransporte';
 import {
   consolidarMotoristasPortaria,
   enriquecerDocsTransportesAnteriores,
@@ -335,7 +336,10 @@ export async function listarTransportes(filtros?: {
 
   const { data, error } = await query.limit(1000);
   if (error) throw new Error(error.message);
-  return (data || []) as PortRegistroTransporte[];
+  return ((data || []) as PortRegistroTransporte[]).map((r) => ({
+    ...r,
+    empresa: padronizarEmpresaTransporte(r.empresa),
+  }));
 }
 
 // Campos de texto livre dos transportes gravados sempre em MAIÚSCULO
@@ -347,7 +351,8 @@ function normalizarTextoTransporte<T extends Record<string, any>>(dados: T): T {
   const out: Record<string, any> = { ...dados };
   for (const campo of CAMPOS_TEXTO_TRANSPORTE) {
     if (typeof out[campo] === 'string') {
-      const v = out[campo].toUpperCase().trim();
+      const bruto = out[campo].toUpperCase().trim();
+      const v = campo === 'empresa' ? padronizarEmpresaTransporte(bruto) : bruto;
       out[campo] = v === '' ? (campo === 'placa' || campo === 'empresa' || campo === 'motorista' || campo === 'vigilante' ? '' : null) : v;
     }
   }
@@ -424,7 +429,10 @@ export async function buscarTransportesAnteriores(termo: string, limite = 8): Pr
 
   if (error) throw new Error(error.message);
 
-  const todos = (data || []) as PortRegistroTransporte[];
+  const todos = ((data || []) as PortRegistroTransporte[]).map((r) => ({
+    ...r,
+    empresa: padronizarEmpresaTransporte(r.empresa),
+  }));
   const vistos = new Set<string>();
   const unicos: PortRegistroTransporte[] = [];
   for (const r of todos) {

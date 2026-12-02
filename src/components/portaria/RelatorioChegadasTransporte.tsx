@@ -10,7 +10,7 @@
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import {
-  AlarmClock, CalendarDays, CheckCircle2, Clock, Loader2, Pencil, Plus, Repeat, Route, Save, Trash2, TriangleAlert,
+  AlarmClock, CalendarDays, CheckCircle2, Clock, FileSpreadsheet, Loader2, Pencil, Plus, Repeat, Route, Save, Trash2, TriangleAlert,
 } from 'lucide-react';
 import type { PortRegistroTransporte, Profile } from '../../types';
 import { useToast } from '../ui/Toast';
@@ -18,10 +18,11 @@ import Modal, { ModalBody, ModalFooter, ModalHeader } from '../ui/Modal';
 import KpiCard from '../charts/KpiCard';
 import { hojeISO } from '../../lib/fichaEpi';
 import {
-  SEM_ROTA, atrasosPorDiaDaSemana, ausenciasDeRotasRegulares, avaliarChegadas, problemasDasJanelas, rankingDeAtrasos,
+  SEM_ROTA, atrasosPorDiaDaSemana, ausenciasDeRotasRegulares, avaliarChegadas, padronizarEmpresaTransporte, problemasDasJanelas, rankingDeAtrasos,
   resumirChegadas, resumoPorJanela, somarDias, type ChegadaAvaliada, type JanelaChegada, type LinhaRanking,
 } from '../../lib/relatorioChegadasTransporte';
 import { listarJanelasChegada, listarTransportesPeriodo, salvarJanelasChegada } from '../../lib/relatorioChegadasTransporteApi';
+import { exportarRelatorioChegadasExcel } from '../../lib/portariaTransportesExcel';
 
 type Preset = '7' | '30' | '90' | 'custom';
 type Dimensao = 'rota' | 'empresa' | 'motorista' | 'placa';
@@ -38,7 +39,7 @@ const minutos = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60
 const DIM_ROTULO: Record<Dimensao, string> = { rota: 'Rotas', empresa: 'Empresas', motorista: 'Motoristas', placa: 'Placas' };
 const DIM_CHAVE: Record<Dimensao, (c: ChegadaAvaliada) => string | null> = {
   rota: c => c.rota,
-  empresa: c => c.registro.empresa,
+  empresa: c => padronizarEmpresaTransporte(c.registro.empresa),
   motorista: c => c.registro.motorista,
   placa: c => c.registro.placa,
 };
@@ -77,6 +78,7 @@ export default function RelatorioChegadasTransporte({
   const [janelas, setJanelas] = useState<JanelaChegada[]>([]);
   const [registros, setRegistros] = useState<PortRegistroTransporte[]>([]);
   const [carregando, setCarregando] = useState(true);
+  const [exportandoExcel, setExportandoExcel] = useState(false);
   const [editando, setEditando] = useState(false);
   const [versao, setVersao] = useState(0);
 
@@ -105,12 +107,15 @@ export default function RelatorioChegadasTransporte({
 
   const todas = useMemo(() => avaliarChegadas(registros, janelas, registros), [registros, janelas]);
   const opcoesRota = useMemo(() => [...new Set(todas.map(c => c.rota))].sort(), [todas]);
-  const opcoesEmpresa = useMemo(() => [...new Set(todas.map(c => c.registro.empresa).filter(Boolean))].sort(), [todas]);
+  const opcoesEmpresa = useMemo(
+    () => [...new Set(todas.map(c => padronizarEmpresaTransporte(c.registro.empresa)).filter(Boolean))].sort(),
+    [todas],
+  );
 
   const av = useMemo(() => todas.filter(c =>
     c.dia >= de && c.dia <= ate
     && (!rota || c.rota === rota)
-    && (!empresa || c.registro.empresa === empresa)
+    && (!empresa || padronizarEmpresaTransporte(c.registro.empresa) === empresa)
     && (ocupacao === 'todas' || c.ocupacao === ocupacao),
   ), [todas, de, ate, rota, empresa, ocupacao]);
 
@@ -143,6 +148,31 @@ export default function RelatorioChegadasTransporte({
   const temAvulsas = grade.some(g => g.avulsas.length > 0);
 
   const maxSemana = Math.max(1, ...semana.map(s => s.atrasos));
+
+  const handleExportarExcel = async () => {
+    if (av.length === 0) {
+      toast.error('Nenhuma chegada no período filtrado para exportar.');
+      return;
+    }
+    setExportandoExcel(true);
+    try {
+      await exportarRelatorioChegadasExcel({
+        de,
+        ate,
+        filtros: { rota, empresa, ocupacao },
+        chegadas: av,
+        resumo,
+        porJanela,
+        ausencias,
+        semana,
+      });
+      toast.success('Relatório exportado em Excel!');
+    } catch (err) {
+      toast.error(`Não foi possível exportar Excel: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setExportandoExcel(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -201,6 +231,19 @@ export default function RelatorioChegadasTransporte({
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={handleExportarExcel}
+            disabled={carregando || exportandoExcel || av.length === 0}
+            className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-2xs hover:border-emerald-400 hover:text-emerald-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-emerald-500 dark:hover:text-emerald-300"
+          >
+            {exportandoExcel ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+            )}
+            Exportar Excel
+          </button>
         </div>
         <p className="text-[11px] text-slate-500 dark:text-slate-400">
           A chegada é medida contra o horário limite da leva ou, sem limite, contra o horário habitual da rota nos últimos {HISTORICO_DIAS} dias (mediana), mais a tolerância.

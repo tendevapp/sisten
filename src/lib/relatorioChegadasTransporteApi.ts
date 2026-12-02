@@ -10,12 +10,12 @@
 import { supabase } from '../db/supabaseClient';
 import type { PortRegistroTransporte } from '../types';
 import { buscarTudo } from './buscarTudo';
-import type { JanelaChegada } from './relatorioChegadasTransporte';
+import { padronizarEmpresaTransporte, type JanelaChegada } from './relatorioChegadasTransporte';
 
 const janelas = () => (supabase.from as any)('port_transporte_janelas');
 
 export async function listarTransportesPeriodo(de: string, ate: string): Promise<PortRegistroTransporte[]> {
-  return buscarTudo<PortRegistroTransporte>((ini, fim) => (supabase.from as any)('port_registro_transportes')
+  const registros = await buscarTudo<PortRegistroTransporte>((ini, fim) => (supabase.from as any)('port_registro_transportes')
     .select('*')
     .is('excluido_em', null)
     .gte('data', de)
@@ -24,6 +24,7 @@ export async function listarTransportesPeriodo(de: string, ate: string): Promise
     .order('hora_chegada')
     .order('id')
     .range(ini, fim));
+  return registros.map((r) => ({ ...r, empresa: padronizarEmpresaTransporte(r.empresa) }));
 }
 
 export async function listarJanelasChegada(): Promise<JanelaChegada[]> {

@@ -7,7 +7,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  ArrowLeft, Plus, Search, FileDown, CheckCircle2,
+  ArrowLeft, Plus, Search, FileDown, FileSpreadsheet, CheckCircle2,
   Trash2, X, Loader2, Bus, Car, Truck, Clock, Calendar, User, Filter,
   HelpCircle, Bug, Lightbulb, Pencil, BarChart3, ClipboardList
 } from 'lucide-react';
@@ -21,6 +21,8 @@ import { podeEditarRegistroPortaria, podeRegistrarSaidaPortaria } from '../../li
 import PdfPreviewModal from '../../components/ui/PdfPreviewModal';
 import type { PdfGerado } from '../../lib/pdfExport/core';
 import { exportTransportesPdf, gerarTransportesPdf } from '../../lib/pdfExport/exportPortariaPdf';
+import { exportarLancamentosTransportesExcel } from '../../lib/portariaTransportesExcel';
+import { padronizarEmpresaTransporte } from '../../lib/relatorioChegadasTransporte';
 import StatusPortariaBadge from '../../components/portaria/StatusPortariaBadge';
 import SugestoesChegadaTransporte from '../../components/portaria/SugestoesChegadaTransporte';
 import SugestoesMotoristaPortaria from '../../components/portaria/SugestoesMotoristaPortaria';
@@ -74,7 +76,7 @@ export function prepararFormEdicaoTransporte(item: PortRegistroTransporte) {
     vigilante: item.vigilante,
     veiculo: item.veiculo,
     placa: item.placa,
-    empresa: item.empresa,
+    empresa: padronizarEmpresaTransporte(item.empresa),
     hora_chegada: item.hora_chegada,
     hora_saida: item.hora_saida || '',
     motorista: item.motorista,
@@ -216,6 +218,7 @@ export default function PortariaTransportes({ user, onNavigate }: Props) {
   const [itemParaRegistrarSaida, setItemParaRegistrarSaida] = useState<PortRegistroTransporte | null>(null);
   const [itemParaExcluir, setItemParaExcluir] = useState<PortRegistroTransporte | null>(null);
   const [pdfPreview, setPdfPreview] = useState<{ gerar: () => Promise<PdfGerado>; titulo?: string } | null>(null);
+  const [exportandoExcel, setExportandoExcel] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [salvandoSaida, setSalvandoSaida] = useState(false);
   const [horaSaidaConfirmacao, setHoraSaidaConfirmacao] = useState('');
@@ -275,7 +278,7 @@ export default function PortariaTransportes({ user, onNavigate }: Props) {
         ...f,
         veiculo: r.veiculo || f.veiculo,
         placa: (r.placa || '').toUpperCase(),
-        empresa: (r.empresa || '').toUpperCase(),
+        empresa: padronizarEmpresaTransporte(r.empresa),
         motorista: (r.motorista || '').toUpperCase(),
         // O documento acompanha o motorista do registro escolhido.
         motorista_doc_tipo: docTipo,
@@ -595,6 +598,24 @@ export default function PortariaTransportes({ user, onNavigate }: Props) {
     });
   };
 
+  const handleExportarExcel = async () => {
+    const listaExportar = transportesDoDiaFiltrados.length > 0 ? transportesDoDiaFiltrados : itensDoDia;
+    if (listaExportar.length === 0) {
+      toast.error('Nenhum transporte listado para exportar neste dia.');
+      return;
+    }
+    setExportandoExcel(true);
+    try {
+      const dataAlvo = diaAtivo || api.hojeISO();
+      await exportarLancamentosTransportesExcel(dataAlvo, filtroTurno, listaExportar);
+      toast.success('Planilha Excel gerada!');
+    } catch (e) {
+      toast.error(`Erro ao exportar Excel: ${(e as Error).message}`);
+    } finally {
+      setExportandoExcel(false);
+    }
+  };
+
   /** Busca + lista da coluna da esquerda: no desktop fica na coluna, no celular abre num painel. */
   const painelDias = (
     <>
@@ -723,17 +744,33 @@ export default function PortariaTransportes({ user, onNavigate }: Props) {
           </div>
         </div>
 
-        <div className="grid w-full grid-cols-[1fr_auto] gap-2 sm:flex sm:w-auto sm:items-center sm:gap-2.5">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:gap-2.5">
           {grupoAtivo && aba === 'registros' && (
-            <button
-              type="button"
-              onClick={handleExportarRelatorio}
-              aria-label="Visualizar / exportar folha do dia em PDF"
-              className="order-2 inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 sm:order-1 sm:h-auto sm:py-2 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
-            >
-              <FileDown className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-              <span className="hidden sm:inline">Visualizar / Exportar Folha (PDF)</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handleExportarExcel}
+                disabled={exportandoExcel}
+                aria-label="Exportar lançamentos do dia em Excel"
+                className="order-2 inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 disabled:opacity-60 sm:order-1 sm:h-auto sm:py-2 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                {exportandoExcel ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <FileSpreadsheet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                )}
+                <span className="hidden sm:inline">Exportar Excel</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportarRelatorio}
+                aria-label="Visualizar / exportar folha do dia em PDF"
+                className="order-3 inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 sm:order-2 sm:h-auto sm:py-2 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <FileDown className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                <span className="hidden sm:inline">Visualizar / Exportar Folha (PDF)</span>
+              </button>
+            </>
           )}
 
           <button
@@ -745,7 +782,7 @@ export default function PortariaTransportes({ user, onNavigate }: Props) {
               setRotaModoOutro(false);
               setModalNovoAberto(true);
             }}
-            className="order-1 inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-bold text-white shadow-sm hover:bg-blue-500 sm:order-2 sm:h-auto sm:py-2 sm:text-xs dark:bg-blue-500 dark:hover:bg-blue-400"
+            className="order-1 inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-bold text-white shadow-sm hover:bg-blue-500 sm:order-3 sm:h-auto sm:flex-none sm:py-2 sm:text-xs dark:bg-blue-500 dark:hover:bg-blue-400"
           >
             <Plus className="h-4 w-4" />
             Lançar Chegada

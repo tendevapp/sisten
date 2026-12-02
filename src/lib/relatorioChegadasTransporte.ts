@@ -320,7 +320,15 @@ export interface LinhaRanking {
 
 /** "Guimarães " e "GUIMARAES" são a mesma empresa. */
 export function normalizarChave(t: string | null | undefined): string {
-  return (t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+  return (t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+}
+
+/** Padroniza todas as grafias de Guimarães / Guimaraes para GUIMARAES. */
+export function padronizarEmpresaTransporte(empresa: string | null | undefined): string {
+  const limpo = (empresa ?? '').toUpperCase().replace(/\s+/g, ' ').trim();
+  if (!limpo) return '';
+  if (normalizarChave(limpo) === 'GUIMARAES') return 'GUIMARAES';
+  return limpo.replace(/\bGUIMAR[AÃÁÂÀ]ES\b/g, 'GUIMARAES');
 }
 
 export function rankingDeAtrasos(av: ChegadaAvaliada[], chave: (c: ChegadaAvaliada) => string | null): LinhaRanking[] {
