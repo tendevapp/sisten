@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { MapPin, Building2, Gauge } from 'lucide-react';
+import { MapPin, Building2, Gauge, Map as MapIcon } from 'lucide-react';
+import { separarPosicoes } from '../../lib/gembaEndereco';
+import { descreverPosicao } from '../../lib/gembaLayout';
 import Modal, { ModalHeader, ModalBody } from '../ui/Modal';
 import { localDb } from '../../db/localDb';
 import type { EstoqueItem } from '../../types';
@@ -11,6 +13,8 @@ import { buscarSituacoesEstoque, situacaoEstoqueDoMaterial, type SituacaoEstoque
 interface Props {
   item: EstoqueItem;
   onClose: () => void;
+  /** Abre o mapa do galpão com o endereço marcado (só quando há endereço). */
+  onVerMapa?: () => void;
 }
 
 function Secao({ icon: Icon, titulo, children }: { icon: React.ElementType; titulo: string; children: React.ReactNode }) {
@@ -29,7 +33,7 @@ function Secao({ icon: Icon, titulo, children }: { icon: React.ElementType; titu
  * ZL0024, relevante para o item de estoque mínimo) e, quando foi comprado
  * direto, qual setor pediu.
  */
-export default function EstoqueItemModal({ item, onClose }: Props) {
+export default function EstoqueItemModal({ item, onClose, onVerMapa }: Props) {
   const [situacao, setSituacao] = useState<SituacaoEstoqueMaterial | null>(null);
 
   // A faixa mín./máx. vem do Controle de Estoque; se falhar, a ficha abre sem ela.
@@ -47,6 +51,8 @@ export default function EstoqueItemModal({ item, onClose }: Props) {
   );
 
   const estoqueMinimo = (situacao?.minimo ?? 0) > 0;
+  // "Rua 04 › Bloco 13 › Andar 02", quando o endereço tem lugar no mapa.
+  const ondeFica = descreverPosicao(separarPosicoes(item.posicao_estoque)[0]);
 
   return (
     <Modal onClose={onClose} maxWidth="max-w-lg" ariaLabel={`Informações do item ${item.material ?? ''}`}>
@@ -59,12 +65,24 @@ export default function EstoqueItemModal({ item, onClose }: Props) {
       <ModalBody className="space-y-3">
         <Secao icon={MapPin} titulo="Endereço no depósito">
           {item.posicao_estoque ? (
-            <p className="font-mono text-xl font-black" style={{ color: 'var(--ink-primary)' }}>{item.posicao_estoque}</p>
+            <>
+              <p className="font-mono text-xl font-black" style={{ color: 'var(--ink-primary)' }}>{item.posicao_estoque}</p>
+              {ondeFica && <p className="text-xs font-semibold" style={{ color: 'var(--ink-primary)' }}>{ondeFica}</p>}
+            </>
           ) : (
             <p className="text-sm" style={{ color: 'var(--ink-muted)' }}>Sem endereço na ZL0024 para esta linha.</p>
           )}
           {item.deposito && (
             <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>Depósito {formatDeposito(item.deposito)}</p>
+          )}
+          {onVerMapa && (
+            <button
+              type="button"
+              onClick={onVerMapa}
+              className="mt-1 inline-flex w-full sm:w-auto min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-700 cursor-pointer"
+            >
+              <MapIcon className="h-4 w-4" aria-hidden="true" /> Ver localização no mapa
+            </button>
           )}
         </Secao>
 

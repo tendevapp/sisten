@@ -3,11 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
 import {
-  Boxes, Search, FileSpreadsheet, AlertCircle, RefreshCw, Filter,
+  Boxes, FileSpreadsheet, AlertCircle, RefreshCw, Filter,
   Package, DollarSign, Layers, Warehouse, ChevronDown, SlidersHorizontal,
-  Clock, PackageCheck, X, ArrowUpDown, ArrowDown, ArrowUp
+  Clock, PackageCheck, ArrowUpDown, MapPin, ChevronRight
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { localDb } from '../db/localDb';
@@ -21,14 +21,32 @@ import {
 import MultiSelectFilter from '../components/ui/MultiSelectFilter';
 import PlanilhaSapUploadButton from '../components/almoxarifado/PlanilhaSapUploadButton';
 import { canAccessPage } from '../lib/pages';
-import { extrairPalavrasChave, casarTokens, normalizarParaBusca } from '../lib/buscaKeywords';
+import { casarTokens, normalizarParaBusca } from '../lib/buscaKeywords';
 import SearchKeywordsChips from '../components/ui/SearchKeywordsChips';
+import FiltrosSheet, { BotaoFiltros, classeCampoFiltro } from '../components/ui/FiltrosSheet';
 import EstoqueItemModal from '../components/almoxarifado/EstoqueItemModal';
 import { indexarSetoresCompraDireta } from '../lib/estoqueOrigemCompraDireta';
+import { separarPosicoes } from '../lib/gembaEndereco';
+import { descreverPosicao } from '../lib/gembaLayout';
+
+// Gemba 2D (planta + prateleira com X no lugar) — só baixa quando alguém abre o mapa.
+const GembaLocalizacaoModal = lazy(() => import('../components/almoxarifado/gemba/GembaLocalizacaoModal'));
 
 interface EstoqueProps {
   user: Profile;
+  onNavigate?: (path: string) => void;
 }
+
+// Ordenações oferecidas no celular, onde não há cabeçalho de tabela para clicar.
+// `posicao_estoque` em ordem crescente é o roteiro pelo galpão (rua → bloco → andar).
+const ORDENS_CELULAR: { valor: string; rotulo: string }[] = [
+  { valor: 'material:asc', rotulo: 'Código do material' },
+  { valor: 'txt_breve_material:asc', rotulo: 'Descrição (A → Z)' },
+  { valor: 'posicao_estoque:asc', rotulo: 'Endereço (roteiro no galpão)' },
+  { valor: 'quantidade:desc', rotulo: 'Maior quantidade' },
+  { valor: 'valor_total:desc', rotulo: 'Maior valor' },
+  { valor: 'valor_total:asc', rotulo: 'Menor valor' },
+];
 
 type SortDir = 'asc' | 'desc';
 
@@ -78,7 +96,7 @@ const PAGE_SIZE = 50;
 // caro numa tabela de milhares de linhas.
 const formatPreco = formatBRL;
 
-export default function Estoque({ user }: EstoqueProps) {
+export default function Estoque({ user, onNavigate }: EstoqueProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<EstoqueItem[]>([]);
@@ -119,6 +137,11 @@ export default function Estoque({ user }: EstoqueProps) {
 
   // Linha aberta na ficha de informações (endereço, estoque mínimo, setor solicitante).
   const [itemAberto, setItemAberto] = useState<EstoqueItem | null>(null);
+  // Mapa do galpão aberto para um item. `sobreFicha`: aberto de dentro da ficha,
+  // então precisa ficar acima dela.
+  const [mapa, setMapa] = useState<{ item: EstoqueItem; posicoes: string[]; sobreFicha: boolean } | null>(null);
+  const [filtrosAbertos, setFiltrosAbertos] = useState(false);
+  const podeGemba = canAccessPage(user, 'almox_gemba');
 
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   // PMM recalculado pelas entradas da MB51, por material normalizado.
@@ -270,6 +293,52 @@ export default function Estoque({ user }: EstoqueProps) {
     });
   }, [rows, searchChips, depositoFilter, tipoItemFilter, tipoFilter, classFilter, abcFilter, grupoFilter, apenasComSaldo, compraDiretaFilter, compraDiretaPorMaterial, mapaAbc]);
 
+  // Material → todos os endereços dele na ZL0024 (uma linha por depósito, e a
+  // célula pode trazer mais de um endereço separado por vírgula).
+  const posicoesPorMaterial = useMemo(() => {
+    const m = new Map<string, string[]>();
+    rows.forEach(r => {
+      const pos = separarPosicoes(r.posicao_estoque);
+      if (pos.length === 0) return;
+      const chave = normalizeCode(r.material);
+      const lista = m.get(chave) ?? [];
+      pos.forEach(p => { if (!lista.includes(p)) lista.push(p); });
+      m.set(chave, lista);
+    });
+    return m;
+  }, [rows]);
+
+  // Endereços da linha primeiro (é a que o usuário tocou), depois os outros do material.
+  const posicoesDaLinha = useCallback((r: EstoqueItem): string[] => {
+    const daLinha = separarPosicoes(r.posicao_estoque);
+    const outras = (posicoesPorMaterial.get(normalizeCode(r.material)) ?? []).filter(p => !daLinha.includes(p));
+    return [...daLinha, ...outras];
+  }, [posicoesPorMaterial]);
+
+  const abrirMapa = (r: EstoqueItem, sobreFicha = false) =>
+    setMapa({ item: r, posicoes: posicoesDaLinha(r), sobreFicha });
+
+  const filtrosLigados =
+    (depositoFilter.size > 0 ? 1 : 0)
+    + (tipoItemFilter !== 'Todos' ? 1 : 0)
+    + (tipoFilter !== 'Todos' ? 1 : 0)
+    + (classFilter !== 'Todos' ? 1 : 0)
+    + (abcFilter !== 'Todos' ? 1 : 0)
+    + (grupoFilter !== 'Todos' ? 1 : 0)
+    + (compraDiretaFilter !== 'Todos' ? 1 : 0)
+    + (apenasComSaldo ? 1 : 0);
+
+  const limparFiltros = () => {
+    setDepositoFilter(new Set());
+    setTipoItemFilter('Todos');
+    setTipoFilter('Todos');
+    setClassFilter('Todos');
+    setAbcFilter('Todos');
+    setGrupoFilter('Todos');
+    setCompraDiretaFilter('Todos');
+    setApenasComSaldo(false);
+  };
+
   const pmmMovDe = useCallback(
     (material?: string | null) => pmmMov.get(normalizeCode(material)) ?? null,
     [pmmMov],
@@ -297,6 +366,14 @@ export default function Estoque({ user }: EstoqueProps) {
           const vb = mapaAbc.get(normalizeCode(b.material)) || 'C';
           return va.localeCompare(vb) * dir;
         }
+        if (sortColumn === 'posicao_estoque') {
+          // Sem endereço vai para o fim nos dois sentidos: no roteiro pelo
+          // galpão ele não tem lugar.
+          const va = a.posicao_estoque ?? '';
+          const vb = b.posicao_estoque ?? '';
+          if (!va || !vb) return va ? -1 : vb ? 1 : 0;
+          return va.localeCompare(vb, 'pt-BR', { numeric: true }) * dir;
+        }
         if (sortColumn === 'material') {
           return normalizeCode(a.material).localeCompare(normalizeCode(b.material), 'pt-BR', { numeric: true }) * dir;
         }
@@ -320,15 +397,14 @@ export default function Estoque({ user }: EstoqueProps) {
     else { setSortColumn(col); setSortDir('asc'); }
   };
 
-  const sortValorAtivo = sortColumn === 'valor_total';
-
-  const toggleSortValorMobile = () => {
-    if (!sortValorAtivo) {
-      setSortColumn('valor_total');
-      setSortDir('desc');
-    } else {
-      setSortDir(d => (d === 'desc' ? 'asc' : 'desc'));
-    }
+  // Ordem atual no formato do seletor do celular ("coluna:sentido").
+  const ordemCelular = sortColumn ? `${sortColumn}:${sortDir}` : 'material:asc';
+  const ordemCelularConhecida = ORDENS_CELULAR.some(o => o.valor === ordemCelular);
+  const escolherOrdemCelular = (valor: string) => {
+    const [col, dir] = valor.split(':');
+    if (col === 'material' && dir === 'asc') { setSortColumn(null); setSortDir('asc'); return; }
+    setSortColumn(col);
+    setSortDir(dir as SortDir);
   };
 
   // KPIs.
@@ -468,25 +544,133 @@ export default function Estoque({ user }: EstoqueProps) {
         return <span className="font-bold text-emerald-600 dark:text-emerald-450 whitespace-nowrap">{formatPreco(r.valor_total)}</span>;
       case 'posicao_estoque':
         return r.posicao_estoque ? (
-          <span className="font-mono text-xs font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 whitespace-nowrap">
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); abrirMapa(r); }}
+            className="inline-flex items-center gap-1 font-mono text-xs font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 whitespace-nowrap hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+            aria-label={`Ver a posição ${r.posicao_estoque} no mapa do almoxarifado`}
+            title={descreverPosicao(r.posicao_estoque) ?? 'Ver no mapa do almoxarifado'}
+          >
+            <MapPin className="h-3 w-3 shrink-0" style={{ color: 'var(--status-critical)' }} aria-hidden="true" />
             {r.posicao_estoque}
-          </span>
+          </button>
         ) : '—';
       default:
         return (r[colId as keyof EstoqueItem] as string) || '—';
     }
   };
 
+  // Mesmos controles na trilha do desktop e no painel do celular (largura toda).
+  const controlesFiltro = (painel: boolean) => {
+    const caixa = (larguraDesktop: string) => (painel ? 'relative w-full' : `relative shrink-0 ${larguraDesktop}`);
+    const select = painel
+      ? classeCampoFiltro
+      : 'w-full h-9 pl-8 pr-8 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-slate-700 dark:text-slate-300 focus:border-emerald-500 focus:outline-none cursor-pointer appearance-none truncate';
+    const icone = painel ? null : <Filter className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500 pointer-events-none" />;
+    return (
+      <>
+        <MultiSelectFilter
+          label="Depósito"
+          icon={Warehouse}
+          options={depositoOptions}
+          selected={depositoFilter}
+          onChange={setDepositoFilter}
+          renderOption={formatDeposito}
+          searchable
+          className={painel ? 'w-full' : 'shrink-0 lg:min-w-[140px]'}
+          panelClassName="w-80 sm:w-96"
+        />
+        <div className={caixa('lg:min-w-[140px]')}>
+          {icone}
+          <select
+            value={tipoItemFilter}
+            onChange={(e) => setTipoItemFilter(e.target.value as 'Todos' | 'projeto' | 'consumo')}
+            className={select}
+            aria-label="Natureza do item"
+          >
+            <option value="Todos">Item: Todos</option>
+            <option value="projeto">Projeto (100000…)</option>
+            <option value="consumo">Outros</option>
+          </select>
+        </div>
+        <div className={caixa('lg:min-w-[140px]')}>
+          {icone}
+          <select value={tipoFilter} onChange={(e) => setTipoFilter(e.target.value)} className={select} aria-label="Tipo de material">
+            <option value="Todos">Tipo: Todos</option>
+            {tipoOptions.map(t => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </div>
+        <div className={caixa('lg:min-w-[140px]')}>
+          {icone}
+          <select value={classFilter} onChange={(e) => setClassFilter(e.target.value)} className={select} aria-label="Classificação do item">
+            <option value="Todos">Class. Item: Todos</option>
+            {classOptions.map(c => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </div>
+        <div className={caixa('lg:min-w-[140px]')}>
+          {icone}
+          <select
+            value={abcFilter}
+            onChange={(e) => setAbcFilter(e.target.value as 'Todos' | ClasseAbc)}
+            className={select}
+            aria-label="Curva ABC"
+          >
+            <option value="Todos">Curva ABC: Todas</option>
+            <option value="A">Classe A</option>
+            <option value="B">Classe B</option>
+            <option value="C">Classe C</option>
+          </select>
+        </div>
+        <div className={caixa('lg:min-w-[160px]')}>
+          {icone}
+          <select value={grupoFilter} onChange={(e) => setGrupoFilter(e.target.value)} className={select} aria-label="Grupo de mercadorias">
+            <option value="Todos">Grupo: Todos</option>
+            {grupoOptions.map(g => <option key={g} value={g}>{g}</option>)}
+          </select>
+        </div>
+        <div className={caixa('lg:min-w-[180px]')}>
+          {icone}
+          <select
+            value={compraDiretaFilter}
+            onChange={(e) => setCompraDiretaFilter(e.target.value)}
+            className={select}
+            aria-label="Compra direta"
+            title="Materiais pedidos em solicitação de compra direta"
+          >
+            <option value="Todos">Compra direta: Todos</option>
+            <option value="todas">Só compra direta (qualquer setor)</option>
+            {setoresCompraDiretaOptions.map(s => <option key={s.id} value={s.id}>Setor: {s.nome}</option>)}
+          </select>
+        </div>
+        <label
+          className={painel
+            ? 'h-11 flex items-center gap-3 px-3 rounded-xl border text-sm font-semibold cursor-pointer select-none'
+            : 'h-9 shrink-0 flex items-center gap-2 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer select-none whitespace-nowrap'}
+          style={painel ? { borderColor: 'var(--hairline)', color: 'var(--ink-primary)' } : undefined}
+        >
+          <input
+            type="checkbox"
+            checked={apenasComSaldo}
+            onChange={(e) => setApenasComSaldo(e.target.checked)}
+            className={`rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 ${painel ? 'h-5 w-5' : 'h-3.5 w-3.5'}`}
+          />
+          Apenas com saldo
+        </label>
+      </>
+    );
+  };
+
   return (
-    <div className="space-y-6 select-text max-w-[1600px] mx-auto pb-12">
+    <div className="space-y-4 lg:space-y-6 select-text max-w-[1600px] mx-auto pb-12">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 lg:gap-4 border-b border-slate-100 dark:border-slate-800 pb-4 lg:pb-5">
         <div className="min-w-0 flex-1">
-          <h2 className="text-2xl font-extrabold text-slate-850 dark:text-slate-50 flex items-center gap-2.5">
-            <Boxes className="h-7 w-7 text-emerald-600 dark:text-emerald-500" />
+          <h2 className="text-xl lg:text-2xl font-extrabold text-slate-850 dark:text-slate-50 flex items-center gap-2.5">
+            <Boxes className="h-6 w-6 lg:h-7 lg:w-7 text-emerald-600 dark:text-emerald-500" />
             Estoque
           </h2>
-          <p className="text-sm text-slate-555 dark:text-slate-400 mt-1">
+          {/* No celular a explicação empurrava a lista para baixo da dobra. */}
+          <p className="hidden sm:block text-sm text-slate-555 dark:text-slate-400 mt-1">
             Posição atual de estoque por material e depósito, importada da transação ZL0024. Use os filtros, a busca e as colunas personalizáveis para encontrar itens rapidamente.
           </p>
           {lastUpdated && (
@@ -549,119 +733,46 @@ export default function Estoque({ user }: EstoqueProps) {
         </div>
       )}
 
-      {/* Filtros */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-xs space-y-3.5">
-        {/* Busca: sempre em sua própria linha, para não disputar espaço com os
-            filtros e acabar espremida a um quadrado só com o ícone. */}
-        <SearchKeywordsChips
-          chips={searchChips}
-          onChangeChips={setSearchChips}
-          accent="emerald"
-          placeholder="Digite um termo (material, descrição, aplicação, ref...) e pressione Enter..."
-        />
+      {/* Filtros. No celular: busca + botão "Filtros" presos no topo enquanto
+          a lista rola, e os filtros num painel (a trilha horizontal escondia
+          70% dos controles fora da tela). */}
+      <div
+        className="rounded-xl border p-2.5 lg:p-4 shadow-xs space-y-3.5 sticky top-2 z-10 backdrop-blur-sm lg:static lg:backdrop-blur-none"
+        style={{ borderColor: 'var(--hairline)', background: 'color-mix(in srgb, var(--surface-card) 94%, transparent)' }}
+      >
+        <div className="flex items-start gap-2">
+          <SearchKeywordsChips
+            chips={searchChips}
+            onChangeChips={setSearchChips}
+            accent="emerald"
+            className="min-w-0 flex-1"
+            ocultarBotaoNoCelular
+            placeholder="Material, descrição, endereço, aplicação… (Enter)"
+          />
+          <BotaoFiltros ativos={filtrosLigados} onClick={() => setFiltrosAbertos(true)} className="lg:hidden" />
+        </div>
 
-        {/* Filtros de categoria: no mobile viram uma trilha com rolagem
-            horizontal (evita empurrar a lista para muito longe do topo);
-            a partir de `lg` quebram em linha normalmente. */}
-        <div className="pt-3.5 border-t border-slate-100 dark:border-slate-800">
-          <span className="hidden lg:flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-500 mb-2">
+        <div className="hidden lg:block pt-3.5 border-t border-slate-100 dark:border-slate-800">
+          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-500 mb-2">
             <Filter className="h-3 w-3" /> Filtros
           </span>
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 lg:mx-0 lg:px-0 lg:flex-wrap lg:overflow-visible">
-            <MultiSelectFilter
-              label="Depósito"
-              icon={Warehouse}
-              options={depositoOptions}
-              selected={depositoFilter}
-              onChange={setDepositoFilter}
-              renderOption={formatDeposito}
-              searchable
-              className="shrink-0 w-[168px] lg:w-auto lg:min-w-[140px]"
-              panelClassName="w-80 sm:w-96"
-            />
-            <div className="relative shrink-0 w-[150px] lg:w-auto lg:min-w-[140px]">
-              <Filter className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500 pointer-events-none" />
-              <select
-                value={tipoItemFilter}
-                onChange={(e) => setTipoItemFilter(e.target.value as 'Todos' | 'projeto' | 'consumo')}
-                className="w-full h-9 pl-8 pr-8 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-slate-700 dark:text-slate-300 focus:border-emerald-500 focus:outline-none cursor-pointer appearance-none truncate"
-              >
-                <option value="Todos">Item: Todos</option>
-                <option value="projeto">Projeto (100000…)</option>
-                <option value="consumo">Outros</option>
-              </select>
-            </div>
-            <div className="relative shrink-0 w-[140px] lg:w-auto lg:min-w-[140px]">
-              <Filter className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-455 pointer-events-none" />
-              <select
-                value={tipoFilter}
-                onChange={(e) => setTipoFilter(e.target.value)}
-                className="w-full h-9 pl-8 pr-8 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-slate-700 dark:text-slate-300 focus:border-emerald-500 focus:outline-none cursor-pointer appearance-none truncate"
-              >
-                <option value="Todos">Tipo: Todos</option>
-                {tipoOptions.map(t => <option key={t} value={t}>{t}</option>)}
-              </select>
-            </div>
-            <div className="relative shrink-0 w-[168px] lg:w-auto lg:min-w-[140px]">
-              <Filter className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-455 pointer-events-none" />
-              <select
-                value={classFilter}
-                onChange={(e) => setClassFilter(e.target.value)}
-                className="w-full h-9 pl-8 pr-8 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-slate-700 dark:text-slate-300 focus:border-emerald-500 focus:outline-none cursor-pointer appearance-none truncate"
-              >
-                <option value="Todos">Class. Item: Todos</option>
-                {classOptions.map(c => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </div>
-            <div className="relative shrink-0 w-[152px] lg:w-auto lg:min-w-[140px]">
-              <Filter className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500 pointer-events-none" />
-              <select
-                value={abcFilter}
-                onChange={(e) => setAbcFilter(e.target.value as 'Todos' | ClasseAbc)}
-                className="w-full h-9 pl-8 pr-8 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-slate-700 dark:text-slate-300 focus:border-emerald-500 focus:outline-none cursor-pointer appearance-none truncate"
-              >
-                <option value="Todos">Curva ABC: Todas</option>
-                <option value="A">Classe A</option>
-                <option value="B">Classe B</option>
-                <option value="C">Classe C</option>
-              </select>
-            </div>
-            <div className="relative shrink-0 w-[152px] lg:w-auto lg:min-w-[160px]">
-              <Filter className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500 pointer-events-none" />
-              <select
-                value={grupoFilter}
-                onChange={(e) => setGrupoFilter(e.target.value)}
-                className="w-full h-9 pl-8 pr-8 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-slate-700 dark:text-slate-300 focus:border-emerald-500 focus:outline-none cursor-pointer appearance-none truncate"
-              >
-                <option value="Todos">Grupo: Todos</option>
-                {grupoOptions.map(g => <option key={g} value={g}>{g}</option>)}
-              </select>
-            </div>
-            <div className="relative shrink-0 w-[188px] lg:w-auto lg:min-w-[180px]">
-              <Filter className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500 pointer-events-none" />
-              <select
-                value={compraDiretaFilter}
-                onChange={(e) => setCompraDiretaFilter(e.target.value)}
-                className="w-full h-9 pl-8 pr-8 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-slate-700 dark:text-slate-300 focus:border-emerald-500 focus:outline-none cursor-pointer appearance-none truncate"
-                title="Materiais pedidos em solicitação de compra direta"
-              >
-                <option value="Todos">Compra direta: Todos</option>
-                <option value="todas">Só compra direta (qualquer setor)</option>
-                {setoresCompraDiretaOptions.map(s => <option key={s.id} value={s.id}>Setor: {s.nome}</option>)}
-              </select>
-            </div>
-            <label className="h-9 shrink-0 flex items-center gap-2 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer select-none whitespace-nowrap">
-              <input
-                type="checkbox"
-                checked={apenasComSaldo}
-                onChange={(e) => setApenasComSaldo(e.target.checked)}
-                className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 h-3.5 w-3.5"
-              />
-              Apenas com saldo
-            </label>
+          <div className="flex flex-wrap items-center gap-2">
+            {controlesFiltro(false)}
           </div>
         </div>
       </div>
+
+      {filtrosAbertos && (
+        <FiltrosSheet
+          onClose={() => setFiltrosAbertos(false)}
+          ativos={filtrosLigados}
+          onLimpar={limparFiltros}
+          rotuloAplicar={`Ver ${filteredRows.length.toLocaleString('pt-BR')} ite${filteredRows.length === 1 ? 'm' : 'ns'}`}
+        >
+          <div className="grid gap-3">{controlesFiltro(true)}</div>
+        </FiltrosSheet>
+      )}
+
 
       {/* Loading / erro / vazio */}
       {/* Esqueleto com o número real de colunas visíveis: o spinner centralizado
@@ -698,47 +809,23 @@ export default function Estoque({ user }: EstoqueProps) {
           {/* A contagem "exibindo X de Y" ficava aqui e no rodapé; agora só no
               rodapé, junto do controle que muda esse número. */}
           <div className="flex items-center justify-between lg:justify-end gap-2 text-xs px-1 font-bold" style={{ color: 'var(--ink-muted)' }}>
-            {/* Ordenacao por valor no mobile (desktop usa cabecalho da tabela) */}
-            <div className="inline-flex items-center gap-1.5 lg:hidden">
-              <button
-                type="button"
-                onClick={toggleSortValorMobile}
-                aria-pressed={sortValorAtivo}
-                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border text-xs font-semibold shadow-sm transition-all cursor-pointer active:scale-95 whitespace-nowrap ${
-                  sortValorAtivo
-                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                }`}
+            {/* Celular: contagem + ordenação (no desktop é o cabeçalho da tabela). */}
+            <span className="lg:hidden tabular whitespace-nowrap">
+              {sortedRows.length.toLocaleString('pt-BR')} ite{sortedRows.length === 1 ? 'm' : 'ns'}
+            </span>
+            <label className="lg:hidden relative min-w-0 flex-1 max-w-[230px]">
+              <span className="sr-only">Ordenar por</span>
+              <ArrowUpDown className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 pointer-events-none" style={{ color: 'var(--ink-muted)' }} aria-hidden="true" />
+              <select
+                value={ordemCelularConhecida ? ordemCelular : '__tabela'}
+                onChange={(e) => escolherOrdemCelular(e.target.value)}
+                className="w-full h-10 pl-8 pr-3 rounded-xl border text-xs font-bold truncate cursor-pointer"
+                style={{ borderColor: 'var(--hairline)', background: 'var(--surface-card)', color: 'var(--ink-secondary)' }}
               >
-                {sortValorAtivo ? (
-                  sortDir === 'desc' ? (
-                    <ArrowDown className="h-3.5 w-3.5 shrink-0" />
-                  ) : (
-                    <ArrowUp className="h-3.5 w-3.5 shrink-0" />
-                  )
-                ) : (
-                  <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                )}
-                <span>
-                  {sortValorAtivo
-                    ? sortDir === 'desc'
-                      ? 'Valor: Maior → Menor'
-                      : 'Valor: Menor → Maior'
-                    : 'Ordenar por valor'}
-                </span>
-              </button>
-              {sortValorAtivo && (
-                <button
-                  type="button"
-                  onClick={() => { setSortColumn(null); setSortDir('asc'); }}
-                  aria-label="Limpar ordenação por valor"
-                  title="Voltar à ordenação padrão"
-                  className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 shadow-sm transition-all cursor-pointer active:scale-95"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
+                {!ordemCelularConhecida && <option value="__tabela" disabled>Ordem da tabela</option>}
+                {ORDENS_CELULAR.map(o => <option key={o.valor} value={o.valor}>{o.rotulo}</option>)}
+              </select>
+            </label>
 
             {/* Personalizar colunas (apenas desktop) */}
             <div className="relative hidden lg:block">
@@ -801,49 +888,91 @@ export default function Estoque({ user }: EstoqueProps) {
               >
                 {visibleRows.map((r, idx) => {
                   const classe = mapaAbc.get(normalizeCode(r.material)) || 'C';
+                  const posicoes = separarPosicoes(r.posicao_estoque);
+                  const ondeFica = posicoes.length > 0 ? descreverPosicao(posicoes[0]) : null;
+                  const semSaldo = !((r.quantidade ?? 0) > 0);
                   return (
-                    <div
-                      key={`m-${r.id}-${idx}`}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => setItemAberto(r)}
-                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setItemAberto(r); } }}
-                      className="p-4 space-y-2.5 cursor-pointer active:bg-slate-50 dark:active:bg-slate-800/60 transition-colors"
-                      style={{ borderColor: 'var(--hairline)' }}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="shrink-0 inline-flex items-center justify-center rounded border w-4 h-4 text-[10px] font-black leading-none"
-                          style={{ borderColor: CLASSE_ABC_COR[classe], color: 'var(--ink-primary)' }}
-                          title={`Classe ${classe} da curva ABC`}
-                        >
-                          {classe}
-                        </span>
-                        <p className="font-mono text-[11px] font-bold truncate" style={{ color: 'var(--ink-muted)' }}>{r.material || '—'}</p>
-                      </div>
-                      <div className="flex items-start justify-between gap-3">
-                        <p className="text-sm font-semibold leading-snug line-clamp-2 min-w-0" style={{ color: 'var(--ink-primary)' }}>
-                          {r.txt_breve_material || '—'}
-                        </p>
-                        {r.valor_total !== undefined && (
-                          <span className="shrink-0 text-sm font-bold whitespace-nowrap tabular" style={{ color: 'var(--ink-primary)' }}>
-                            {formatPreco(r.valor_total)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] pt-0.5" style={{ color: 'var(--ink-muted)' }}>
-                        <span>Qtd <strong className="tabular" style={{ color: 'var(--ink-secondary)' }}>{formatQtd(r.quantidade)}</strong> {r.umb || ''}</span>
-                        {r.preco_medio !== undefined && <span>PMM <strong className="tabular" style={{ color: 'var(--ink-secondary)' }}>{formatPreco(r.preco_medio)}</strong></span>}
-                        {r.deposito && (
+                    // Dois alvos irmãos (não um dentro do outro): o cartão abre a
+                    // ficha; a faixa de baixo abre o mapa do galpão.
+                    <div key={`m-${r.id}-${idx}`} style={{ borderColor: 'var(--hairline)' }}>
+                      <button
+                        type="button"
+                        onClick={() => setItemAberto(r)}
+                        className="block w-full text-left px-4 pt-3.5 pb-2.5 space-y-2 cursor-pointer active:bg-slate-50 dark:active:bg-slate-800/60 transition-colors"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
                           <span
-                            className="font-mono font-semibold px-1.5 py-0.5 rounded"
-                            style={{ background: 'var(--surface-raised)', color: 'var(--ink-secondary)' }}
+                            className="shrink-0 inline-flex items-center justify-center rounded border w-4 h-4 text-[10px] font-black leading-none"
+                            style={{ borderColor: CLASSE_ABC_COR[classe], color: 'var(--ink-primary)' }}
+                            title={`Classe ${classe} da curva ABC`}
                           >
-                            Dep {r.deposito}
+                            {classe}
                           </span>
-                        )}
-                        {descricaoDeposito(r.deposito) && (
-                          <span className="truncate">{descricaoDeposito(r.deposito)}</span>
+                          <span className="font-mono text-xs font-bold truncate" style={{ color: 'var(--ink-muted)' }}>{r.material || '—'}</span>
+                          {r.deposito && (
+                            <span
+                              className="ml-auto shrink-0 font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded"
+                              style={{ background: 'var(--surface-raised)', color: 'var(--ink-secondary)' }}
+                              title={formatDeposito(r.deposito)}
+                            >
+                              Dep {r.deposito}
+                            </span>
+                          )}
+                        </span>
+                        <span className="block text-sm font-semibold leading-snug line-clamp-2" style={{ color: 'var(--ink-primary)' }}>
+                          {r.txt_breve_material || '—'}
+                        </span>
+                        {/* Saldo em destaque: é o que quem está no pátio veio ver. */}
+                        <span className="flex items-end justify-between gap-3">
+                          <span className="min-w-0">
+                            <span className="block text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>Saldo</span>
+                            <span className="tabular text-lg font-black leading-tight" style={{ color: semSaldo ? 'var(--ink-muted)' : 'var(--ink-primary)' }}>
+                              {formatQtd(r.quantidade)}
+                            </span>
+                            <span className="ml-1 text-xs font-semibold" style={{ color: 'var(--ink-muted)' }}>{r.umb || ''}</span>
+                          </span>
+                          <span className="shrink-0 text-right">
+                            {r.valor_total !== undefined && (
+                              <span className="block tabular text-sm font-bold whitespace-nowrap" style={{ color: 'var(--ink-primary)' }}>
+                                {formatPreco(r.valor_total)}
+                              </span>
+                            )}
+                            {r.preco_medio !== undefined && (
+                              <span className="block tabular text-[11px] whitespace-nowrap" style={{ color: 'var(--ink-muted)' }}>
+                                PMM {formatPreco(r.preco_medio)}
+                              </span>
+                            )}
+                          </span>
+                        </span>
+                      </button>
+                      <div className="px-3 pb-3">
+                        {posicoes.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => abrirMapa(r)}
+                            className="flex w-full min-h-11 items-center gap-2.5 rounded-xl border px-3 py-2 text-left cursor-pointer active:bg-slate-50 dark:active:bg-slate-800/60 transition-colors"
+                            style={{ borderColor: 'var(--hairline)', background: 'var(--surface-raised)' }}
+                            aria-label={`Ver localização de ${r.material ?? 'item'} no mapa do almoxarifado: ${posicoes.join(', ')}`}
+                          >
+                            <MapPin className="h-4 w-4 shrink-0" style={{ color: 'var(--status-critical)' }} aria-hidden="true" />
+                            <span className="min-w-0 flex-1">
+                              <span className="block font-mono text-xs font-bold truncate" style={{ color: 'var(--ink-primary)' }}>
+                                {posicoes[0]}
+                                {posicoes.length > 1 && <span className="font-sans font-semibold" style={{ color: 'var(--ink-muted)' }}> +{posicoes.length - 1}</span>}
+                              </span>
+                              {ondeFica && (
+                                <span className="block text-[11px] truncate" style={{ color: 'var(--ink-muted)' }}>{ondeFica}</span>
+                              )}
+                            </span>
+                            <span className="shrink-0 inline-flex items-center gap-0.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                              Ver localização <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                            </span>
+                          </button>
+                        ) : (
+                          <p className="flex items-center gap-1.5 px-1 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                            <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            Sem endereço na ZL0024{descricaoDeposito(r.deposito) ? ` · ${descricaoDeposito(r.deposito)}` : ''}
+                          </p>
                         )}
                       </div>
                     </div>
@@ -911,7 +1040,28 @@ export default function Estoque({ user }: EstoqueProps) {
         </div>
       )}
 
-      {itemAberto && <EstoqueItemModal item={itemAberto} onClose={() => setItemAberto(null)} />}
+      {itemAberto && (
+        <EstoqueItemModal
+          item={itemAberto}
+          onClose={() => setItemAberto(null)}
+          onVerMapa={posicoesDaLinha(itemAberto).length > 0 ? () => abrirMapa(itemAberto, true) : undefined}
+        />
+      )}
+
+      {mapa && (
+        <Suspense fallback={null}>
+          <GembaLocalizacaoModal
+            material={mapa.item.material ?? ''}
+            descricao={mapa.item.txt_breve_material ?? ''}
+            posicoes={mapa.posicoes}
+            zIndexClassName={mapa.sobreFicha ? 'z-[120]' : undefined}
+            onClose={() => setMapa(null)}
+            onAbrirGemba={podeGemba && onNavigate && mapa.item.material
+              ? () => onNavigate(`/almoxarifado/gemba?item=${encodeURIComponent(mapa.item.material as string)}`)
+              : undefined}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

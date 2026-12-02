@@ -1315,7 +1315,7 @@ export default function App() {
 
       case '/almoxarifado/estoque':
         if (canAccessPage(user, 'almox_estoque')) {
-          return <Estoque user={user} />;
+          return <Estoque user={user} onNavigate={handleNavigate} />;
         }
         return <Dashboard user={user} onNavigate={handleNavigate} />;
 
