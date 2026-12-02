@@ -33,7 +33,7 @@
 
 import { normalizeCode } from './almoxarifado';
 import {
-  chaveItem, diasEntre, historicoPorItem, itemEncerrado,
+  chaveItem, chaveMaterial, depositoForaDoInventario, diasEntre, historicoPorMaterial, itemEncerrado,
   type HistoricoItem, type ItemInventario,
 } from './inventarioCiclico';
 import { baixaPendenteDoItem, type MovimentoRetrato } from './inventarioBaixaPendente';
@@ -423,56 +423,69 @@ export interface CoberturaAnalise {
 }
 
 /**
- * Cobertura sobre a posição atual da ZL0024 (material × depósito). Usa TODOS os
- * inventários, não o recorte de datas: o filtro de período responde "o que foi
- * contado neste período", a cobertura responde "o que já foi contado alguma vez".
+ * Cobertura sobre a posição atual da ZL0024 — a MESMA conta do card do
+ * Inventário Cíclico (`coberturaInventario`): o inventário conta o MATERIAL
+ * (contado em um depósito, conta em todos onde ele tem saldo) e os depósitos
+ * fora do inventário (0105/0006/0090) não entram. Antes era material ×
+ * depósito com todos os depósitos, e a Análise mostrava 66% enquanto o card
+ * mostrava 76% (02/12/2026).
+ *
+ * Usa TODOS os inventários, não o recorte de datas: o filtro de período
+ * responde "o que foi contado neste período", a cobertura responde "o que já
+ * foi contado alguma vez". Passe o histórico completo (`listarHistoricoInventarios`).
  */
 export function coberturaAnalise(
   estoque: EstoqueItem[],
-  inventarios: InventarioAnalise[],
+  inventarios: Parameters<typeof historicoPorMaterial>[0],
   hojeISO: string,
   depositos: string[] = [],
 ): CoberturaAnalise {
   const filtro = new Set(depositos.map((d) => d.trim().padStart(4, '0')));
-  const historico: Map<string, HistoricoItem> = historicoPorItem(inventarios);
+  const historico: Map<string, HistoricoItem> = historicoPorMaterial(inventarios);
 
-  const itens = new Map<string, { deposito: string; valor: number }>();
+  // Material → valor total; e material × depósito → valor, para a quebra por depósito.
+  const materiais = new Map<string, number>();
+  const porDep = new Map<string, Map<string, number>>();
   for (const e of estoque) {
     if (!e.material || !e.deposito) continue;
     const deposito = String(e.deposito).trim().padStart(4, '0');
+    if (depositoForaDoInventario(deposito)) continue;
     if (filtro.size > 0 && !filtro.has(deposito)) continue;
-    const chave = chaveItem(String(e.material), deposito);
-    const atual = itens.get(chave) ?? { deposito, valor: 0 };
-    atual.valor += Number(e.valor_total) || 0;
-    itens.set(chave, atual);
+    const mat = chaveMaterial(String(e.material));
+    const valor = Number(e.valor_total) || 0;
+    materiais.set(mat, (materiais.get(mat) ?? 0) + valor);
+    const doDep = porDep.get(deposito) ?? new Map<string, number>();
+    doDep.set(mat, (doDep.get(mat) ?? 0) + valor);
+    porDep.set(deposito, doDep);
   }
 
-  const deps = new Map<string, CoberturaDeposito>();
   const idade = new Map<FaixaIdade, { faixa: FaixaIdade; itens: number; valor: number }>(
     ORDEM_FAIXA_IDADE.map((f) => [f, { faixa: f, itens: 0, valor: 0 }]),
   );
   let contados = 0;
   let valorEstoque = 0;
   let valorContado = 0;
-
-  itens.forEach(({ deposito, valor }, chave) => {
-    const h = historico.get(chave);
-    const d = deps.get(deposito) ?? { deposito, itens: 0, contados: 0, pct: 0, valorEstoque: 0, valorContado: 0, pctValor: 0 };
-    d.itens += 1;
-    d.valorEstoque += valor;
+  materiais.forEach((valor, mat) => {
+    const h = historico.get(mat);
     valorEstoque += valor;
-    if (h) {
-      d.contados += 1;
-      d.valorContado += valor;
-      contados += 1;
-      valorContado += valor;
-    }
-    deps.set(deposito, d);
-
+    if (h) { contados += 1; valorContado += valor; }
     const f = idade.get(faixaDeIdade(h ? diasEntre(h.ultimaData, hojeISO) : null))!;
     f.itens += 1;
     f.valor += valor;
   });
+
+  const deps = new Map<string, CoberturaDeposito>();
+  porDep.forEach((mats, deposito) => {
+    const d: CoberturaDeposito = { deposito, itens: 0, contados: 0, pct: 0, valorEstoque: 0, valorContado: 0, pctValor: 0 };
+    mats.forEach((valor, mat) => {
+      d.itens += 1;
+      d.valorEstoque += valor;
+      if (historico.has(mat)) { d.contados += 1; d.valorContado += valor; }
+    });
+    deps.set(deposito, d);
+  });
+
+  const itens = materiais;
 
   const porDeposito = [...deps.values()]
     .map((d) => ({

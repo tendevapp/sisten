@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EstoqueItem } from '../types';
-import type { ItemInventario } from './inventarioCiclico';
+import { coberturaInventario, historicoPorMaterial, type ItemInventario } from './inventarioCiclico';
 import {
   FILTRO_VAZIO, SEM_CLASSE, aplicarFiltro, coberturaAnalise, conferidosComDiferenca, faixaDeIdade, linhasAnalise,
   maioresDivergencias, porClasse, porDeposito, porDia, precosPorMaterial, reincidentes, resumirAnalise,
@@ -184,6 +184,22 @@ describe('cobertura', () => {
     expect(c.porDeposito.map((d) => [d.deposito, d.itens, d.contados])).toEqual([['0001', 2, 1], ['0002', 1, 0]]);
     expect(c.idade.map((f) => [f.faixa, f.itens])).toEqual([['ate7', 1], ['ate30', 0], ['ate60', 0], ['mais60', 0], ['nunca', 2]]);
     expect(coberturaAnalise(zl, invs, '2026-10-15', ['0002']).contados).toBe(0);
+  });
+
+  it('bate com o card do Inventário Cíclico: conta o material e ignora 0105/0006/0090', () => {
+    const zl = [
+      estoque('1', '0001', 10, 1000),
+      estoque('1', '0004', 1, 100), // contado em 0001 → coberto também em 0004
+      estoque('2', '0002', 5, 500),
+      estoque('9', '0105', 3, 300), // depósito fora do inventário
+    ];
+    const invs = [inv('INV', '2026-10-10', [item({ material: '0001', deposito: '0001' })])];
+    const c = coberturaAnalise(zl, invs, '2026-10-15');
+    expect(c).toMatchObject({ total: 2, contados: 1, pct: 50, valorEstoque: 1600, valorContado: 1100 });
+    expect(c.porDeposito.find((d) => d.deposito === '0004')).toMatchObject({ itens: 1, contados: 1 });
+    expect(c.porDeposito.some((d) => d.deposito === '0105')).toBe(false);
+    const card = coberturaInventario(zl, historicoPorMaterial(invs));
+    expect([card.total, card.inventariados]).toEqual([c.total, c.contados]);
   });
 
   it('calcula o preço médio por material só com linhas de saldo positivo', () => {

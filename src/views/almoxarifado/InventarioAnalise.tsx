@@ -12,16 +12,18 @@
 
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
-  AlertTriangle, ArrowLeft, ClipboardCheck, DollarSign, Download, Filter, GraduationCap, Package, Percent, RefreshCw, Repeat, Search, Target, X,
+  AlertTriangle, ArrowLeft, ClipboardCheck, DollarSign, Download, FileText, Filter, GraduationCap, Package, Percent, RefreshCw, Repeat, Search, Target, X,
 } from 'lucide-react';
 import { localDb } from '../../db/localDb';
 import type { EstoqueItem, Profile } from '../../types';
 import { formatBRL, formatBRLCompacto, formatDeposito, formatQtd } from '../../lib/almoxarifado';
 import { formatDateBR, formatInt } from '../../lib/format';
 import { hojeISO } from '../../lib/recebimentoAlmox';
-import { listarInventarios, type InventarioRow } from '../../lib/inventarioCiclicoApi';
 import {
-  ROTULO_STATUS_ITEM, chaveItem, diasEntre, historicoPorItem,
+  listarHistoricoInventarios, listarInventarios, type InventarioHistorico, type InventarioRow,
+} from '../../lib/inventarioCiclicoApi';
+import {
+  ROTULO_STATUS_ITEM, chaveItem, chaveMaterial, depositoForaDoInventario, diasEntre, historicoPorMaterial,
 } from '../../lib/inventarioCiclico';
 import {
   FILTRO_VAZIO, ROTULO_FAIXA_IDADE, ROTULO_ORIGEM, SEM_CLASSE, aplicarFiltro, coberturaAnalise, conferidosComDiferenca,
@@ -35,6 +37,12 @@ import { listarBaixasPendentesPorMaterial } from '../../lib/baixasPendentesCatal
 import type { BaixaPendenteMaterial } from '../../lib/baixasPendentesCatalogo';
 import BaixaPendenteInventario from '../../components/almoxarifado/inventarioAnalise/BaixaPendenteInventario';
 import { useToast } from '../../components/ui/Toast';
+import PdfPreviewModal from '../../components/ui/PdfPreviewModal';
+import {
+  OPCOES_RELATORIO_PADRAO, ROTULO_FILTRO_ITENS, ROTULO_MODO_RELATORIO, montarRelatorioAuditoria,
+  type FiltroItensRelatorio, type ModoRelatorioInventario, type OpcoesRelatorioInventario, type RelatorioAuditoria,
+} from '../../lib/inventarioRelatorioAuditoria';
+import type { CabecalhoRelatorioInventario } from '../../lib/pdfExport/exportInventarioAuditoriaPdf';
 import KpiCard from '../../components/charts/KpiCard';
 import ChartCard from '../../components/charts/ChartCard';
 import ComposicaoModal, {
@@ -123,6 +131,7 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
   const toast = useToast();
   const [inventarios, setInventarios] = useState<InventarioRow[]>([]);
   const [estoque, setEstoque] = useState<EstoqueItem[]>([]);
+  const [historicoCompleto, setHistoricoCompleto] = useState<InventarioHistorico[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const [filtro, setFiltro] = useState<FiltroAnalise>(FILTRO_VAZIO);
@@ -141,6 +150,11 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
       ]);
       setInventarios(lista);
       setEstoque(est);
+      // Cobertura com TODOS os inventários (sem o corte da lista), como no card
+      // do Inventário Cíclico. Até chegar, vale a lista já carregada.
+      listarHistoricoInventarios()
+        .then(setHistoricoCompleto)
+        .catch((e) => { console.warn('[InventarioAnalise] Histórico completo indisponível:', e); setHistoricoCompleto(null); });
       listarBaixasPendentesPorMaterial()
         .then(setPendentesAgora)
         .catch((e) => { console.warn('[InventarioAnalise] Baixas pendentes indisponíveis:', e); setPendentesAgora(null); });
@@ -177,31 +191,35 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
   const toleradas = useMemo(() => conferidosComDiferenca(linhas, 15), [linhas]);
   const comBaixaPendente = useMemo(() => contadosComBaixaPendente(linhas), [linhas]);
   const reincidencias = useMemo(() => reincidentes(linhas).slice(0, 15), [linhas]);
+  const baseHistorico = historicoCompleto ?? inventarios;
   const cobertura = useMemo(
-    () => coberturaAnalise(estoque, inventarios, hojeISO(), filtro.depositos),
-    [estoque, inventarios, filtro.depositos],
+    () => coberturaAnalise(estoque, baseHistorico, hojeISO(), filtro.depositos),
+    [estoque, baseHistorico, filtro.depositos],
   );
 
+  // Mesma regra da cobertura: o material contado vale em todo depósito, e os
+  // depósitos fora do inventário não entram.
   const itensComIdade = useMemo<ItemIdadeEstoque[]>(() => {
-    const historico = historicoPorItem(inventarios);
+    const historico = historicoPorMaterial(baseHistorico);
     const result: ItemIdadeEstoque[] = [];
     const hoje = hojeISO();
     for (const e of estoque) {
       if (!e.material || !e.deposito) continue;
       const dep = String(e.deposito).trim().padStart(4, '0');
+      if (depositoForaDoInventario(dep)) continue;
       if (filtro.depositos.length > 0 && !filtro.depositos.includes(dep)) continue;
       const mat = String(e.material).trim();
       const chave = chaveItem(mat, dep);
-      const h = historico.get(chave);
+      const h = historico.get(chaveMaterial(mat));
       const diasSemContagem = h ? diasEntre(h.ultimaData, hoje) : null;
       const f = faixaDeIdade(diasSemContagem);
       result.push({
         chave,
         material: mat,
-        descricao: e.texto_breve_material || e.descricao || '',
+        descricao: e.txt_breve_material || '',
         deposito: dep,
         saldo: Number(e.quantidade) || 0,
-        unidade: e.unidade_medida_basica || 'UN',
+        unidade: e.umb || 'UN',
         valorEstoque: Number(e.valor_total) || 0,
         faixa: f,
         faixaRotulo: ROTULO_FAIXA_IDADE[f],
@@ -212,7 +230,7 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
       });
     }
     return result;
-  }, [estoque, inventarios, filtro.depositos]);
+  }, [estoque, baseHistorico, filtro.depositos]);
 
   const colunasLinhaAnalise: ComposicaoColuna<LinhaAnalise>[] = useMemo(() => [
     {
@@ -530,6 +548,7 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
       title: `Cobertura ZL0024 — ${formatDeposito(deposito)}`,
       badge: 'Cobertura por Depósito',
       subtitle: `${items.length} item(ns) em estoque no ${formatDeposito(deposito)} e seu histórico de contagem.`,
+      items,
       groupBy: (i) => (i.vezesContado > 0 ? 'Já Contados' : 'Nunca Contados'),
       groupLabelHeader: 'Situação',
       valueOf: (i) => i.valorEstoque,
@@ -621,6 +640,77 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
     }
   };
 
+  // Relatório para auditoria: mesmo recorte da tela, aberto numa prévia antes
+  // de baixar. Os dados ficam congelados no clique; trocar modo/itens na prévia
+  // só regera o PDF (a prévia regera sempre que `gerar` muda). pdf-lib só
+  // carrega ao abrir.
+  const [dadosPdf, setDadosPdf] = useState<{
+    rel: RelatorioAuditoria;
+    cabecalho: CabecalhoRelatorioInventario;
+  } | null>(null);
+  const [opcoesPdf, setOpcoesPdf] = useState<OpcoesRelatorioInventario>(OPCOES_RELATORIO_PADRAO);
+  const gerarPdf = useCallback(async () => {
+    if (!dadosPdf) throw new Error('Sem dados para o relatório.');
+    const { gerarRelatorioInventarioAuditoriaPdf } = await import('../../lib/pdfExport/exportInventarioAuditoriaPdf');
+    return gerarRelatorioInventarioAuditoriaPdf(dadosPdf.rel, dadosPdf.cabecalho, opcoesPdf);
+  }, [dadosPdf, opcoesPdf]);
+  const abrirPreviaPdf = () => {
+    if (linhas.length === 0) { toast.error('Nenhum item no filtro para o relatório.'); return; }
+    const outros = [
+      filtro.classe ? rotuloClasse(filtro.classe) : '',
+      filtro.origem ? `Origem: ${ROTULO_ORIGEM[filtro.origem]}` : '',
+      filtro.busca.trim() ? `Busca: "${filtro.busca.trim()}"` : '',
+    ].filter(Boolean).join(' · ');
+    const cabecalho = {
+      periodo,
+      depositos: filtro.depositos,
+      outrosFiltros: outros,
+      posicaoEstoqueEm: localDb.getDatasetUpdatedAt('estoque') || null,
+      emitidoPor: user.name,
+    };
+    setDadosPdf({ rel: montarRelatorioAuditoria(linhas, inventarios, estoque, cobertura), cabecalho });
+  };
+
+  const seletorPdf =
+    'rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200';
+  const opcoesDoPdf = (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <select
+        value={opcoesPdf.modo}
+        onChange={(e) => setOpcoesPdf((o) => ({ ...o, modo: e.target.value as ModoRelatorioInventario }))}
+        aria-label="Modo do relatório"
+        title="Analítico lista os itens por depósito; sintético fica nos indicadores, na acuracidade por depósito e nas maiores divergências"
+        className={seletorPdf}
+      >
+        {(Object.keys(ROTULO_MODO_RELATORIO) as ModoRelatorioInventario[]).map((m) => (
+          <option key={m} value={m}>{ROTULO_MODO_RELATORIO[m]}</option>
+        ))}
+      </select>
+      {opcoesPdf.modo === 'analitico' && (
+        <select
+          value={opcoesPdf.itens}
+          onChange={(e) => setOpcoesPdf((o) => ({ ...o, itens: e.target.value as FiltroItensRelatorio }))}
+          aria-label="Itens listados"
+          title="'Já tiveram divergência' inclui itens que divergiram numa contagem e bateram na recontagem"
+          className={seletorPdf}
+        >
+          {(Object.keys(ROTULO_FILTRO_ITENS) as FiltroItensRelatorio[]).map((f) => (
+            <option key={f} value={f}>{ROTULO_FILTRO_ITENS[f]}</option>
+          ))}
+        </select>
+      )}
+      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:border-slate-700 dark:text-slate-200">
+        <input
+          type="checkbox"
+          checked={opcoesPdf.divergencias}
+          onChange={(e) => setOpcoesPdf((o) => ({ ...o, divergencias: e.target.checked }))}
+          className="h-4 w-4 accent-blue-600"
+        />
+        Divergências
+      </label>
+    </div>
+  );
+
   const exportarBaixaPendente = () => {
     try {
       if (!exportarPlanilhaBaixaPendente(linhas, pendentesAgora)) toast.error('Nenhum item com baixa pendente no filtro.');
@@ -681,6 +771,25 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
           >
             <Download className="h-3.5 w-3.5" /> Exportar Excel
           </button>
+          <button
+            type="button"
+            onClick={abrirPreviaPdf}
+            disabled={linhas.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
+            style={{ borderColor: 'var(--brand)', color: 'var(--brand)' }}
+            title="Relatório para auditoria: indicadores, acuracidade e itens por depósito, com o valor de estoque atual"
+          >
+            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+            Relatório PDF (auditoria)
+          </button>
+          {dadosPdf && (
+            <PdfPreviewModal
+              gerar={gerarPdf}
+              onClose={() => setDadosPdf(null)}
+              tituloPadrao="Relatório de Inventário - Auditoria"
+              acoesExtras={opcoesDoPdf}
+            />
+          )}
         </div>
       </div>
 
