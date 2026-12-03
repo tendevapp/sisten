@@ -17,6 +17,7 @@ import { buscarTudo } from './buscarTudo';
 import type { ContagemInventario, ItemInventario, StatusItemInventario } from './inventarioCiclico';
 import type { LinhaImportacaoInventario, ResumoImportacaoInventario } from './inventarioCiclicoImportacao';
 import type { CausaInventario, ContextoAuditoriaInventario } from './inventarioAuditoria';
+import type { DadosAguardando } from './inventarioAguardandoRelatorio';
 
 export async function contextoAuditoriaInventario(id?: string): Promise<ContextoAuditoriaInventario> {
   const { data, error } = await supabase.rpc('alm_inv_contexto_auditoria' as any, { p_inventario: id ?? null } as any);
@@ -259,6 +260,21 @@ export async function encerrarItemInventario(
   const { data, error } = await supabase.rpc('alm_inv_encerrar_auditado' as any, { p_item_id: itemId, p_causa: causa, p_detalhe: detalhe } as any);
   if (error) throw new Error(error.message);
   return data as any;
+}
+
+/**
+ * Última contagem, saldo esperado nela e saldo da ZL0024 de hoje dos itens
+ * aguardando decisão — só para a gestão (`alm_inv_pode_liberar`; o banco
+ * recusa os demais). Lotes de 300 ids: o PostgREST corta a resposta em 1.000.
+ */
+export async function relatorioAguardandoDecisao(itemIds: string[]): Promise<DadosAguardando[]> {
+  const saida: DadosAguardando[] = [];
+  for (let i = 0; i < itemIds.length; i += 300) {
+    const { data, error } = await supabase.rpc('alm_inv_relatorio_aguardando' as any, { p_itens: itemIds.slice(i, i + 300) } as any);
+    if (error) throw new Error(error.message);
+    saida.push(...((data ?? []) as unknown as DadosAguardando[]));
+  }
+  return saida;
 }
 
 /** Exclusão lógica — autor só enquanto nenhum item foi contado; administradores podem excluir qualquer inventário criado. */

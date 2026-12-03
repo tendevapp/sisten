@@ -38,7 +38,7 @@ import {
 import { baixaPendenteDoItem, codigosDoRetrato } from '../../lib/inventarioBaixaPendente';
 import {
   adicionarItensInventario, buscarInventario, criarInventario, encerrarItemInventario, excluirInventario, listarHistoricoInventarios,
-  listarInventarios, registrarContagem, type InventarioHistorico,
+  listarInventarios, registrarContagem, relatorioAguardandoDecisao, type InventarioHistorico,
   removerItemInventario, type InventarioRow, type ResultadoContagem,
 } from '../../lib/inventarioCiclicoApi';
 import { exportarPlanilhaInventario } from '../../lib/inventarioCiclicoPlanilha';
@@ -71,6 +71,7 @@ import { chavePosicao, grupoDoRoteiro, indexarPosicoes, ordenarPorRoteiro } from
 import { separarPosicoes } from '../../lib/gembaEndereco';
 import { aplicarInventarioRelido } from '../../lib/inventarioAtualizacaoLocal';
 import { descreverPosicao } from '../../lib/gembaLayout';
+import { itensAguardando as listarItensAguardando, montarRelatorioAguardando } from '../../lib/inventarioAguardandoRelatorio';
 
 // Gemba 2D numa janela por cima da lista/contagem — só baixa quando alguém abre o mapa.
 const GembaLocalizacaoModal = lazy(() => import('../../components/almoxarifado/gemba/GembaLocalizacaoModal'));
@@ -322,6 +323,29 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
   const itensAguardando = inventarios.reduce(
     (n, i) => n + (i.status === 'aberto' ? i.itens.filter((x) => x.status === 'aguardando_decisao').length : 0), 0);
   const alternarSituacao = (s: SituacaoLista) => setSituacao((atual) => (atual === s ? 'todas' : s));
+
+  // PDF dos itens aguardando decisão dos inventários filtrados. Só a gestão
+  // (quem importa planilhas): traz o saldo esperado, que a contagem cega
+  // esconde de quem conta — o banco também recusa os demais.
+  const [pdfAguardando, setPdfAguardando] = useState<{ gerar: () => Promise<PdfGerado> } | null>(null);
+  const aguardandoNaLista = useMemo(() => listarItensAguardando(filtrados).length, [filtrados]);
+  const abrirPdfAguardando = () => {
+    const filtros = [
+      busca.trim() && `Busca: ${busca.trim()}`,
+      filtroData !== 'todas' && (filtroData === 'periodo'
+        ? `Período: ${formatDateBR(periodoData.de) || '...'} a ${formatDateBR(periodoData.ate) || '...'}`
+        : OPCOES_FILTRO_DATA.find((o) => o.valor === filtroData)?.rotulo),
+    ].filter(Boolean).join(' · ');
+    const lista = filtrados;
+    setPdfAguardando({
+      gerar: async () => {
+        const dados = await relatorioAguardandoDecisao(listarItensAguardando(lista).map((i) => i.id));
+        const rel = montarRelatorioAguardando(lista, dados, (m, d) => posicoesZl.get(chavePosicao(m, d)) ?? []);
+        const { gerarInventarioAguardandoPdf } = await import('../../lib/pdfExport/exportInventarioAguardandoPdf');
+        return gerarInventarioAguardandoPdf(rel, { filtros, emitidoPor: user.name });
+      },
+    });
+  };
   const comDivergencia = inventarios.filter((i) => i.itens.some((x) => x.status === 'divergente')).length;
 
   const confirmarExcluirInventario = async (inv: InventarioRow) => {
@@ -475,6 +499,16 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
             <option key={s} value={s}>{ROTULO_SITUACAO[s]}</option>
           ))}
         </select>
+        {situacao === 'aguardando' && podeImportar && aguardandoNaLista > 0 && (
+          <button
+            type="button"
+            onClick={abrirPdfAguardando}
+            className={btnSec}
+            style={{ borderColor: 'var(--hairline)', color: 'var(--ink-secondary)' }}
+          >
+            <FileText className="h-3.5 w-3.5" /> PDF dos {aguardandoNaLista} itens
+          </button>
+        )}
         {filtroData === 'periodo' && (
           <div className="flex items-center gap-1.5 text-[11px] font-bold" style={{ color: 'var(--ink-muted)' }}>
             <label className="flex items-center gap-1">De
@@ -525,6 +559,13 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
 
       {modalNovo}
       {importando && <ImportarInventarioModal onClose={() => setImportando(false)} onImportado={recarregarInventarios} />}
+      {pdfAguardando && (
+        <PdfPreviewModal
+          gerar={pdfAguardando.gerar}
+          tituloPadrao="Inventário Cíclico — aguardando decisão"
+          onClose={() => setPdfAguardando(null)}
+        />
+      )}
       {divergencias && (
         <DivergenciasInventarioModal
           user={user}
