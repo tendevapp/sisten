@@ -57,6 +57,19 @@ export default function ImportarInventarioModal({ onClose, onImportado }: { onCl
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {[[exibido.novos, 'Novos'], [exibido.iguais, 'Iguais'], [exibido.alterados, 'Com alterações'], [exibido.ausentes, 'Ausentes da planilha']].map(([n, label]) => <div key={label} className="rounded-lg border p-3" style={{ borderColor: 'var(--hairline)' }}><strong className="block text-xl">{n}</strong><span className="text-xs">{label}</span></div>)}
           </div>
+          {!!exibido.recontagens?.length && <div className="space-y-2 rounded-lg border p-3" style={{ borderColor: 'var(--status-serious)' }}>
+            <p className="font-bold">{exibido.recontagens.length} linha(s) {resumo && gravado ? 'fecharam' : 'fecham'} item aguardando decisão</p>
+            <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>Mesmo material e depósito de um item com divergência aguardando decisão, com data igual ou posterior à última contagem. A quantidade da planilha entra como a próxima contagem do item e o encerra: conferido se bater com o saldo, divergente se não bater. Essas linhas não viram histórico importado.</p>
+            <div className="max-h-48 overflow-auto rounded-lg border" style={{ borderColor: 'var(--hairline)' }}>
+              <table className="w-full text-left text-xs"><thead><tr><th className="p-2">Linha</th><th className="p-2">Material · depósito</th><th className="p-2">Inventário</th><th className="p-2">Contagem</th><th className="p-2 text-right">Qtde</th>{gravado && <th className="p-2">Resultado</th>}</tr></thead><tbody>
+                {exibido.recontagens.map(r => <tr key={r.linha} className="border-t" style={{ borderColor: 'var(--hairline)' }}>
+                  <td className="p-2">{r.linha}</td><td className="p-2">{r.material} · {r.deposito}</td><td className="p-2">{r.inventario}</td><td className="p-2">{r.numero}ª</td>
+                  <td className="p-2 text-right">{Number(r.quantidade).toLocaleString('pt-BR')}</td>
+                  {gravado && <td className="p-2 font-bold" style={{ color: r.resultado === 'divergente' ? 'var(--status-critical)' : 'var(--status-good)' }}>{r.resultado === 'divergente' ? 'Divergente' : r.resultado === 'conferido' ? 'Conferido' : '—'}</td>}
+                </tr>)}
+              </tbody></table>
+            </div>
+          </div>}
           <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>Comparação por data, material, depósito e ocorrência na ordem da fonte. Linhas repetidas são preservadas. Alterações e ausências são informadas para revisão; o botão mantém o histórico existente.</p>
           {linhas.length > 0 && <p className="text-xs">{linhas.filter(l => l.dados['Qtde Física'] == null).length} linha(s) sem quantidade física; {linhas.filter(l => l.deposito === '0000').length} sem depósito (identificadas como 0000). Nº Contagem e validades parciais são preservados na origem.</p>}
           {!!exibido.diferencas.length && <>

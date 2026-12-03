@@ -22,6 +22,21 @@ export interface DiferencaImportacaoInventario {
   tipo: 'alterado' | 'ausente';
   campos: { campo: string; anterior: unknown; planilha: unknown }[];
 }
+/**
+ * Linha nova da planilha que fecha um item aguardando decisão no SISTEN
+ * (mesmo material × depósito, data >= última contagem): vira a próxima
+ * contagem do item. `resultado` só vem depois de gravar.
+ */
+export interface RecontagemImportadaInventario {
+  linha: number;
+  data: string;
+  material: string;
+  deposito: string;
+  inventario: string;
+  numero: number;
+  quantidade: number;
+  resultado?: 'conferido' | 'divergente';
+}
 export interface ResumoImportacaoInventario {
   total: number;
   novos: number;
@@ -30,6 +45,9 @@ export interface ResumoImportacaoInventario {
   ausentes: number;
   inseridos: number;
   diferencas: DiferencaImportacaoInventario[];
+  /** Ausente em resumos gravados antes de 03/12/2026. */
+  fecham_divergencia?: number;
+  recontagens?: RecontagemImportadaInventario[];
 }
 
 const texto = (v: unknown) => v == null ? '' : String(v).trim();
