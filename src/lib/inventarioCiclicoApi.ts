@@ -195,6 +195,41 @@ export async function listarInventariosImportados(): Promise<InventarioImportado
     .range(de, ate), 100);
 }
 
+/**
+ * Busca no banco os inventários (não excluídos) cujo código, ou o material /
+ * descrição de algum item, contém `termo`. A lista da tela traz só os 200 mais
+ * recentes, e a leitura de QR abre um inventário por leitura (235 em 03/12):
+ * um inventário de dois dias antes já ficava fora e a busca não o achava.
+ * O resultado se junta à lista; o filtro fino (todas as palavras) segue na tela.
+ */
+export async function buscarInventariosNoServidor(termo: string, limite = 40): Promise<InventarioRow[]> {
+  // Vírgula, parênteses e curingas quebrariam o filtro `or` do PostgREST.
+  const t = termo.trim().replace(/[%_,()*"\\]/g, ' ').trim();
+  if (t.length < 3) return [];
+  const [porCodigo, porItem] = await Promise.all([
+    (supabase.from as any)('alm_inventarios')
+      // A observação guarda os códigos juntados ("Juntados aqui: INV-...", 03/12/2026).
+      .select('id').eq('excluido', false).or(`codigo.ilike.%${t}%,observacao.ilike.%${t}%`)
+      .order('data', { ascending: false }).limit(limite),
+    (supabase.from as any)('alm_inventario_itens')
+      .select('inventario_id').or(`material.ilike.%${t}%,descricao.ilike.%${t}%`)
+      .order('created_at', { ascending: false }).limit(limite * 5),
+  ]);
+  if (porCodigo.error) throw new Error(porCodigo.error.message);
+  if (porItem.error) throw new Error(porItem.error.message);
+  const ids = [...new Set<string>([
+    ...((porCodigo.data || []) as { id: string }[]).map((r) => r.id),
+    ...((porItem.data || []) as { inventario_id: string }[]).map((r) => r.inventario_id),
+  ])].slice(0, limite);
+  if (ids.length === 0) return [];
+  const { data, error } = await (supabase.from as any)('alm_inventarios')
+    .select(`*, itens:alm_inventario_itens(*, contagens:alm_inventario_contagens(${COLUNAS_CONTAGEM}))`)
+    .in('id', ids)
+    .eq('excluido', false);
+  if (error) throw new Error(error.message);
+  return ((data || []) as any[]).map(normalizar);
+}
+
 /** Um inventário só, com itens e contagens — para quem conta fora da tela do inventário. */
 export async function buscarInventario(id: string): Promise<InventarioRow | null> {
   const { data, error } = await (supabase.from as any)('alm_inventarios')
@@ -204,6 +239,25 @@ export async function buscarInventario(id: string): Promise<InventarioRow | null
     .maybeSingle();
   if (error) throw new Error(error.message);
   return data ? normalizar(data) : null;
+}
+
+/**
+ * Inventários avulsos (QR / "Contar") abertos por esta pessoa nesta data, em
+ * qualquer situação. O concluído também serve: a contagem que confere encerra
+ * o item e o banco conclui o inventário, e sem isto cada leitura de QR abria
+ * um inventário novo (228 de 1 item em 03/12).
+ */
+export async function listarAvulsosDoDia(criterio: string, userId: string, data: string): Promise<InventarioRow[]> {
+  const { data: rows, error } = await (supabase.from as any)('alm_inventarios')
+    .select(`*, itens:alm_inventario_itens(*, contagens:alm_inventario_contagens(${COLUNAS_CONTAGEM}))`)
+    .eq('excluido', false)
+    .eq('criterio', criterio)
+    .eq('criado_por_id', userId)
+    .eq('data', data)
+    .order('created_at', { ascending: true })
+    .limit(50);
+  if (error) throw new Error(error.message);
+  return ((rows || []) as any[]).map(normalizar);
 }
 
 export async function criarInventario(

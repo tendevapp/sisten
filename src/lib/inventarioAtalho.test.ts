@@ -15,13 +15,29 @@ describe('inventário avulso do dia (botão Contar / QR)', () => {
     const lista = [inv('outro', 'vinicius'), inv('meu', 'kemilly')];
     expect(inventarioAvulsoDaPessoa(lista, user, '2026-11-27')?.id).toBe('meu');
   });
-  it('ignora o próprio já concluído, de outro dia ou planejado', () => {
+  it('ignora o próprio de outro dia ou planejado', () => {
     const user = { id: 'kemilly', roles: [] } as any;
     const lista = [
-      inv('a', 'kemilly', { status: 'concluido' }),
       inv('b', 'kemilly', { data: '2026-11-26' }),
       inv('c', 'kemilly', { criterio: 'Curva ABC' }),
     ];
     expect(inventarioAvulsoDaPessoa(lista, user, '2026-11-27')).toBeUndefined();
+  });
+  it('reaproveita o do dia já concluído (contagem que confere conclui o inventário)', () => {
+    // 03/12: cada leitura de QR abria um INV novo — 228 inventários de 1 item.
+    const user = { id: 'andressa', roles: [] } as any;
+    const lista = [
+      inv('segundo', 'andressa', { status: 'concluido', created_at: '2026-11-27T12:00:00Z' }),
+      inv('primeiro', 'andressa', { status: 'concluido', created_at: '2026-11-27T10:00:00Z' }),
+    ];
+    expect(inventarioAvulsoDaPessoa(lista, user, '2026-11-27')?.id).toBe('primeiro');
+  });
+  it('aberto tem preferência sobre o concluído do dia', () => {
+    const user = { id: 'andressa', roles: [] } as any;
+    const lista = [
+      inv('concluido', 'andressa', { status: 'concluido', created_at: '2026-11-27T08:00:00Z' }),
+      inv('aberto', 'andressa', { created_at: '2026-11-27T09:00:00Z' }),
+    ];
+    expect(inventarioAvulsoDaPessoa(lista, user, '2026-11-27')?.id).toBe('aberto');
   });
 });

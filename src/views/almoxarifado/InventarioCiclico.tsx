@@ -65,7 +65,7 @@ import { OPCOES_FILTRO_DATA, intervaloDoFiltro, type FiltroDataAlteracao } from 
 import { agruparPorData, dataNoIntervalo } from '../../lib/inventarioPorData';
 import { diaLocal } from '../../lib/sessaoDiaria';
 import { CAUSAS_INVENTARIO, rotuloCausa, sugerirEscopoRapido, type CausaInventario, type PendenciaContagem } from '../../lib/inventarioAuditoria';
-import { ORIGEM_IMPORTACAO_PLANILHA, contextoAuditoriaInventario, listarInventariosImportados, type PendenciaSapContagem } from '../../lib/inventarioCiclicoApi';
+import { ORIGEM_IMPORTACAO_PLANILHA, buscarInventariosNoServidor, contextoAuditoriaInventario, listarInventariosImportados, type PendenciaSapContagem } from '../../lib/inventarioCiclicoApi';
 import { useReservasInventario } from '../../lib/useReservasInventario';
 import { gravarPreferenciasInventario, lerPreferenciasInventario, prepararContagemDoMaterial } from '../../lib/inventarioAtalho';
 import { confirmar } from '../../lib/confirmar';
@@ -300,6 +300,31 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
       .catch((err) => toast.error(`Não foi possível abrir o inventário: ${err instanceof Error ? err.message : String(err)}`));
   }, [loading, abertoId, aberto, toast]);
 
+  // A lista traz só os 200 mais recentes (a leitura de QR abre dezenas por
+  // dia): com busca, procura também no banco e junta o que achar à lista.
+  // Vai a palavra mais longa; o filtro abaixo exige todas.
+  const [buscandoNoBanco, setBuscandoNoBanco] = useState(false);
+  useEffect(() => {
+    const termo = busca.trim().split(/\s+/).sort((a, b) => b.length - a.length)[0] ?? '';
+    if (termo.length < 3) { setBuscandoNoBanco(false); return; }
+    let ativo = true;
+    const espera = setTimeout(() => {
+      setBuscandoNoBanco(true);
+      buscarInventariosNoServidor(termo)
+        .then((achados) => {
+          if (!ativo || achados.length === 0) return;
+          setInventarios((lista) => {
+            const ids = new Set(lista.map((i) => i.id));
+            const novos = achados.filter((i) => !ids.has(i.id));
+            return novos.length ? [...lista, ...novos] : lista;
+          });
+        })
+        .catch((err) => console.warn('[InventarioCiclico] Busca no banco indisponível; usando só a lista carregada.', err))
+        .finally(() => { if (ativo) setBuscandoNoBanco(false); });
+    }, 400);
+    return () => { ativo = false; clearTimeout(espera); };
+  }, [busca]);
+
   const filtrados = useMemo(() => {
     const tokens = extrairPalavrasChave(busca);
     const intervalo = intervaloDoFiltro(filtroData, periodoData);
@@ -311,6 +336,8 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
       if (tokens.length === 0) return true;
       const alvos = [
         i.codigo,
+        // "Juntados aqui: INV-…": o código antigo leva ao inventário que recebeu os itens.
+        i.observacao,
         i.criado_por_nome,
         i.conferente_nome,
         ...i.itens.map((x) => `${x.material} ${x.descricao}`),
@@ -581,7 +608,9 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
         </div>
       ) : gruposPorData.length === 0 ? (
         <div className="rounded-xl border border-dashed py-12 text-center text-xs" style={{ borderColor: 'var(--hairline)', color: 'var(--ink-muted)' }}>
-          {inventarios.length === 0 && importados.length === 0 ? 'Nenhum inventário registrado ainda.' : 'Nada encontrado com esse filtro.'}
+          {buscandoNoBanco
+            ? <span className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Procurando nos inventários mais antigos…</span>
+            : inventarios.length === 0 && importados.length === 0 ? 'Nenhum inventário registrado ainda.' : 'Nada encontrado com esse filtro.'}
         </div>
       ) : (
         <div className="space-y-5">

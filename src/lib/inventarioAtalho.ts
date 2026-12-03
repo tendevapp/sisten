@@ -17,7 +17,7 @@ import { localDb } from '../db/localDb';
 import { normalizeCode } from './almoxarifado';
 import { chaveMaterial, itemEncerrado, montarCandidatos, type CriterioCurva, type ItemInventario } from './inventarioCiclico';
 import {
-  adicionarItensInventario, buscarInventario, criarInventario, excluirInventario, listarInventariosAbertos, removerItemInventario, type InventarioRow,
+  adicionarItensInventario, buscarInventario, criarInventario, excluirInventario, listarAvulsosDoDia, listarInventariosAbertos, removerItemInventario, type InventarioRow,
 } from './inventarioCiclicoApi';
 import { hojeISO } from './recebimentoAlmox';
 
@@ -49,12 +49,19 @@ export function gravarPreferenciasInventario(p: PreferenciasInventario): void {
 }
 
 /**
- * O inventário avulso aberto hoje por esta pessoa. Só o que ela criou: o admin
- * pode editar o da colega, mas a contagem dele não entra no formulário dela
- * (27/11: caiu no INV da Kemilly e respondeu "já está em contagem").
+ * O inventário avulso de hoje desta pessoa. Só o que ela criou: o admin pode
+ * editar o da colega, mas a contagem dele não entra no formulário dela (27/11:
+ * caiu no INV da Kemilly e respondeu "já está em contagem").
+ *
+ * Aberto tem preferência; senão o mais antigo do dia, mesmo concluído — a
+ * contagem que confere encerra o item, o banco conclui o inventário, e
+ * ignorar o concluído abria um inventário por leitura de QR (03/12: 228 de
+ * 1 item). Acrescentar item reabre o inventário.
  */
 export function inventarioAvulsoDaPessoa(lista: InventarioRow[], user: Pick<Profile, 'id'>, hoje: string): InventarioRow | undefined {
-  return lista.find((i) => i.status === 'aberto' && i.criterio === CRITERIO_QR && i.data === hoje && i.criado_por_id === user.id);
+  const meus = lista.filter((i) => i.criterio === CRITERIO_QR && i.data === hoje && i.criado_por_id === user.id);
+  return meus.find((i) => i.status === 'aberto')
+    ?? [...meus].sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')))[0];
 }
 
 /** O que esta chamada gravou — para desfazer se a pessoa fechar sem contar. */
@@ -126,7 +133,13 @@ export async function prepararContagemDoMaterial(
 
   // 2) Senão, entra no inventário avulso do dia desta pessoa (ou abre um).
   const hoje = hojeISO();
-  const meu = inventarioAvulsoDaPessoa(lista, user, hoje);
+  // A lista só tem os abertos: sem avulso aberto, procura o do dia já concluído.
+  const meu = inventarioAvulsoDaPessoa(lista, user, hoje)
+    ?? inventarioAvulsoDaPessoa(
+      // Sem rede e sem cópia dessa leitura: segue como antes (abre um novo).
+      await listarAvulsosDoDia(CRITERIO_QR, user.id, hoje).catch(() => [] as InventarioRow[]),
+      user, hoje,
+    );
   const itens = candidatos.map((c) => ({ material: c.material, deposito: c.deposito, classe: c.classe }));
   if (!continuar()) return { tipo: 'cancelado' };
   let inventarioId: string;
@@ -149,7 +162,9 @@ export async function prepararContagemDoMaterial(
   }
 
   lista = await listarInventariosAbertos();
-  const inv = lista.find((i) => i.id === inventarioId);
+  // Reaberto pelo item novo ele volta na lista; item repetido no dia (já
+  // encerrado) deixa o inventário concluído e fora dela: lê direto.
+  const inv = lista.find((i) => i.id === inventarioId) ?? (await buscarInventario(inventarioId)) ?? undefined;
   // Se já foi contado e encerrado hoje, devolve o resultado dele.
   const item = inv?.itens.find((i) => doAlvo(i) && !itemEncerrado(i)) ?? inv?.itens.find(doAlvo);
   if (!inv || !item) return { tipo: 'offline', inventarios: lista };
