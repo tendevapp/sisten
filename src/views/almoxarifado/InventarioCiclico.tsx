@@ -59,11 +59,13 @@ import { comprimirImagemUpload } from '../../lib/imageCompression';
 import { EVENTO_ITEM_QR_INVENTARIO, consumirItemInventarioPendente } from '../../lib/etiquetaMaterial';
 import ImportarInventarioModal from '../../components/almoxarifado/ImportarInventarioModal';
 import DivergenciasInventarioModal from '../../components/almoxarifado/DivergenciasInventarioModal';
+import { CartaoInventarioImportado, VistaInventarioImportado } from '../../components/almoxarifado/InventarioImportadoVista';
+import { filtrarImportados, type InventarioImportado } from '../../lib/inventarioImportado';
 import { OPCOES_FILTRO_DATA, intervaloDoFiltro, type FiltroDataAlteracao } from '../../lib/filtroDataAlteracao';
 import { agruparPorData, dataNoIntervalo } from '../../lib/inventarioPorData';
 import { diaLocal } from '../../lib/sessaoDiaria';
 import { CAUSAS_INVENTARIO, rotuloCausa, sugerirEscopoRapido, type CausaInventario, type PendenciaContagem } from '../../lib/inventarioAuditoria';
-import { contextoAuditoriaInventario, type PendenciaSapContagem } from '../../lib/inventarioCiclicoApi';
+import { ORIGEM_IMPORTACAO_PLANILHA, contextoAuditoriaInventario, listarInventariosImportados, type PendenciaSapContagem } from '../../lib/inventarioCiclicoApi';
 import { useReservasInventario } from '../../lib/useReservasInventario';
 import { gravarPreferenciasInventario, lerPreferenciasInventario, prepararContagemDoMaterial } from '../../lib/inventarioAtalho';
 import { confirmar } from '../../lib/confirmar';
@@ -172,6 +174,11 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
   const [novo, setNovo] = useState<{ inventario?: InventarioRow } | null>(null);
   const [busca, setBusca] = useState('');
   const [importando, setImportando] = useState(false);
+  // Inventários importados da planilha: TODOS, com a linha de origem de cada
+  // item (a lista do SISTEN traz só os 200 mais recentes e sem a planilha).
+  // Aparecem na mesma lista; abrir mostra o conteúdo da planilha.
+  const [importados, setImportados] = useState<InventarioImportado[]>([]);
+  const [importadoAbertoId, setImportadoAbertoId] = useState<string | null>(null);
   const [filtroData, setFiltroData] = useState<FiltroDataAlteracao>('todas');
   // Situação da lista: os indicadores "Em andamento" e "Aguardando decisão" filtram.
   const [situacao, setSituacao] = useState<SituacaoLista>('todas');
@@ -191,12 +198,15 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
     const historico = listarHistoricoInventarios()
       .then(setHistoricoCompleto)
       .catch((err) => console.warn('[InventarioCiclico] Histórico completo indisponível; usando só a lista recente.', err));
+    const planilha = listarInventariosImportados()
+      .then(setImportados)
+      .catch((err) => console.warn('[InventarioCiclico] Inventários importados indisponíveis.', err));
     try {
       setInventarios(await listarInventarios());
     } catch (err: any) {
       toast.error(err?.message || 'Não foi possível carregar os inventários.');
     }
-    await historico;
+    await Promise.all([historico, planilha]);
   }, [toast]);
 
   // Depois de contar/remover/concluir dentro de um inventário: relê só ele
@@ -294,6 +304,7 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
     const tokens = extrairPalavrasChave(busca);
     const intervalo = intervaloDoFiltro(filtroData, periodoData);
     return inventarios.filter((i) => {
+      if (i.origem === ORIGEM_IMPORTACAO_PLANILHA) return false;
       if (!dataNoIntervalo(i.data, intervalo)) return false;
       if (situacao === 'abertos' && i.status !== 'aberto') return false;
       if (situacao === 'aguardando' && !i.itens.some((x) => x.status === 'aguardando_decisao')) return false;
@@ -308,16 +319,39 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
     });
   }, [inventarios, busca, filtroData, periodoData, situacao]);
 
+  // Importados da planilha na mesma lista: data e busca valem para eles (a
+  // busca olha também as linhas da planilha); "em andamento"/"aguardando"
+  // não, porque já chegam encerrados.
+  const importadosFiltrados = useMemo(() => {
+    if (situacao !== 'todas') return [] as { inv: InventarioImportado; encontrados?: number }[];
+    const intervalo = intervaloDoFiltro(filtroData, periodoData);
+    const noPeriodo = importados.filter((i) => dataNoIntervalo(i.data, intervalo));
+    if (!busca.trim()) return noPeriodo.map((inv) => ({ inv }));
+    return filtrarImportados(noPeriodo, busca, 'todos')
+      .map((g) => ({ inv: g.inventario, encontrados: g.linhas.length === g.total ? undefined : g.linhas.length }));
+  }, [importados, busca, filtroData, periodoData, situacao]);
+  const importadoAberto = importados.find((i) => i.id === importadoAbertoId) ?? null;
+
   // Separação por dia do inventário (a lista já vem do mais recente).
   const gruposPorData = useMemo(() => {
     const agora = new Date();
     const ontem = new Date(agora);
     ontem.setDate(ontem.getDate() - 1);
-    return agruparPorData(filtrados, diaLocal(agora), diaLocal(ontem));
-  }, [filtrados]);
+    // Mesmo dia: os do SISTEN primeiro, depois os da planilha.
+    const entradas: EntradaLista[] = [
+      ...filtrados.map((inv) => ({ tipo: 'sisten' as const, data: inv.data, inv })),
+      ...importadosFiltrados.map((x) => ({ tipo: 'planilha' as const, data: x.inv.data, ...x })),
+    ];
+    return agruparPorData(entradas, diaLocal(agora), diaLocal(ontem));
+  }, [filtrados, importadosFiltrados]);
 
   const historico = useMemo(() => historicoPorMaterial(historicoCompleto ?? inventarios), [historicoCompleto, inventarios]);
   const cobertura = useMemo(() => coberturaInventario(estoque, historico), [estoque, historico]);
+  // A mesma cobertura só com a contagem do SISTEN (sem os inventários importados da planilha).
+  const coberturaSisten = useMemo(() => coberturaInventario(
+    estoque,
+    historicoPorMaterial((historicoCompleto ?? inventarios).filter((i) => i.origem !== ORIGEM_IMPORTACAO_PLANILHA)),
+  ), [estoque, historicoCompleto, inventarios]);
 
   const emAberto = inventarios.filter((i) => i.status === 'aberto').length;
   const itensAguardando = inventarios.reduce(
@@ -363,6 +397,22 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
     }
   };
 
+  // Importado: só admin exclui (como o inventário com contagem do SISTEN).
+  const confirmarExcluirImportado = async (inv: InventarioImportado) => {
+    if (!await confirmar({
+      titulo: 'Excluir inventário importado?',
+      mensagem: `Excluir o inventário ${inv.codigo}, importado da planilha (${inv.itens.length} itens)? Sai da tela e da cobertura, mas continua registrado no banco.`,
+      confirmarLabel: 'Excluir', variante: 'perigo',
+    })) return;
+    try {
+      await excluirInventario(inv.id, user.name);
+      toast.success(`Inventário ${inv.codigo} excluído.`);
+      await recarregarInventarios();
+    } catch (err: any) {
+      toast.error(err?.message || 'Falha ao excluir inventário.');
+    }
+  };
+
   const modalNovo = novo && (
     <ModalSelecaoItens
       user={user}
@@ -378,6 +428,10 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
       }}
     />
   );
+
+  if (importadoAberto) {
+    return <VistaInventarioImportado inv={importadoAberto} buscaInicial={busca} onVoltar={() => setImportadoAbertoId(null)} />;
+  }
 
   if (aberto) {
     return (
@@ -467,7 +521,7 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
         />
       </div>
 
-      <PainelCobertura cobertura={cobertura} carregando={loading && estoque.length === 0} />
+      <PainelCobertura cobertura={cobertura} coberturaSisten={coberturaSisten} carregando={loading && estoque.length === 0} />
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1 basis-60">
@@ -525,9 +579,9 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
         <div className="flex items-center justify-center gap-2 py-12 text-xs" style={{ color: 'var(--ink-muted)' }}>
           <Loader2 className="h-4 w-4 animate-spin" /> Carregando…
         </div>
-      ) : filtrados.length === 0 ? (
+      ) : gruposPorData.length === 0 ? (
         <div className="rounded-xl border border-dashed py-12 text-center text-xs" style={{ borderColor: 'var(--hairline)', color: 'var(--ink-muted)' }}>
-          {inventarios.length === 0 ? 'Nenhum inventário registrado ainda.' : 'Nada encontrado com esse filtro.'}
+          {inventarios.length === 0 && importados.length === 0 ? 'Nenhum inventário registrado ainda.' : 'Nada encontrado com esse filtro.'}
         </div>
       ) : (
         <div className="space-y-5">
@@ -542,16 +596,24 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
                   {grupo.itens.length} inventário(s)
                 </span>
               </h2>
-              {grupo.itens.map((inv) => (
-                <CartaoInventario
-                  key={inv.id}
-                  inv={inv}
-                  podeExcluir={podeExcluirInventario(user, inv)}
-                  onAbrir={() => setAbertoId(inv.id)}
-                  onExcluir={() => void confirmarExcluirInventario(inv)}
-                  onVerDivergencias={() => setDivergencias({ inventarioId: inv.id })}
+              {grupo.itens.map((e) => (e.tipo === 'planilha' ? (
+                <CartaoInventarioImportado
+                  key={e.inv.id}
+                  inv={e.inv}
+                  encontrados={e.encontrados}
+                  onAbrir={() => setImportadoAbertoId(e.inv.id)}
+                  onExcluir={user.roles?.includes('admin') ? () => void confirmarExcluirImportado(e.inv) : undefined}
                 />
-              ))}
+              ) : (
+                <CartaoInventario
+                  key={e.inv.id}
+                  inv={e.inv}
+                  podeExcluir={podeExcluirInventario(user, e.inv)}
+                  onAbrir={() => setAbertoId(e.inv.id)}
+                  onExcluir={() => void confirmarExcluirInventario(e.inv)}
+                  onVerDivergencias={() => setDivergencias({ inventarioId: e.inv.id })}
+                />
+              )))}
             </section>
           ))}
         </div>
@@ -628,8 +690,10 @@ function Indicador({ rotulo, valor, destaque, critico, onClick, dica, ativo, aca
 }
 
 /** Quanto do almoxarifado (materiais da ZL0024) já foi contado ao menos uma vez. */
-function PainelCobertura({ cobertura, carregando, rotulo = 'Cobertura do almoxarifado' }: {
+function PainelCobertura({ cobertura, coberturaSisten, carregando, rotulo = 'Cobertura do almoxarifado' }: {
   cobertura: CoberturaInventario;
+  /** Só contagem do SISTEN; quando vem, o painel mostra as duas (total = SISTEN + planilha). */
+  coberturaSisten?: CoberturaInventario;
   carregando?: boolean;
   rotulo?: string;
 }) {
@@ -651,11 +715,30 @@ function PainelCobertura({ cobertura, carregando, rotulo = 'Cobertura do almoxar
           {cobertura.pct.toFixed(1).replace('.', ',')}%
         </span>
         <div className="h-2 flex-1 overflow-hidden rounded-full" style={{ background: 'color-mix(in srgb, var(--ink-muted) 15%, transparent)' }}>
-          <div className="h-full rounded-full" style={{ width: `${Math.min(cobertura.pct, 100)}%`, background: 'var(--brand)' }} />
+          {coberturaSisten && (
+            // Parte contada no SISTEN, mais forte; o restante até o total veio só da planilha.
+            <div className="float-left h-full" style={{ width: `${Math.min(coberturaSisten.pct, 100)}%`, background: 'var(--brand)' }} />
+          )}
+          <div
+            className="h-full rounded-full"
+            style={{ width: `${Math.min(cobertura.pct, 100)}%`, background: coberturaSisten ? 'color-mix(in srgb, var(--brand) 40%, transparent)' : 'var(--brand)' }}
+          />
         </div>
       </div>
+      {coberturaSisten && !carregando && (
+        <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden className="inline-block h-2 w-2 rounded-full" style={{ background: 'var(--brand)' }} />
+            Contagem do SISTEN: <strong>{coberturaSisten.pct.toFixed(1).replace('.', ',')}%</strong> ({coberturaSisten.inventariados})
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden className="inline-block h-2 w-2 rounded-full" style={{ background: 'color-mix(in srgb, var(--brand) 40%, transparent)' }} />
+            Só pela planilha importada: <strong>+{(cobertura.pct - coberturaSisten.pct).toFixed(1).replace('.', ',')} p.p.</strong> ({cobertura.inventariados - coberturaSisten.inventariados})
+          </span>
+        </div>
+      )}
       <p className="mt-1 text-[10px]" style={{ color: 'var(--ink-muted)' }}>
-        Item = material na posição atual da ZL0024 (sem os depósitos 0105, 0006 e 0090); inventariado = contado ao menos uma vez.
+        Item = material na posição atual da ZL0024 (sem os depósitos 0105, 0006 e 0090); inventariado = contado ao menos uma vez{coberturaSisten ? ', no SISTEN ou na planilha importada' : ''}.
       </p>
     </div>
   );
@@ -1101,6 +1184,10 @@ type FiltroItens = 'todos' | 'abertos' | StatusItemInventario;
 
 /** Filtro da lista de inventários pela situação. */
 type SituacaoLista = 'todas' | 'abertos' | 'aguardando';
+/** Linha da lista principal: inventário do SISTEN ou importado da planilha. */
+type EntradaLista =
+  | { tipo: 'sisten'; data: string; inv: InventarioRow }
+  | { tipo: 'planilha'; data: string; inv: InventarioImportado; encontrados?: number };
 const ROTULO_SITUACAO: Record<SituacaoLista, string> = {
   todas: 'Todas as situações',
   abertos: 'Em andamento',

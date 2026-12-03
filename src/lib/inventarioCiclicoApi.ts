@@ -18,6 +18,10 @@ import type { ContagemInventario, ItemInventario, StatusItemInventario } from '.
 import type { LinhaImportacaoInventario, ResumoImportacaoInventario } from './inventarioCiclicoImportacao';
 import type { CausaInventario, ContextoAuditoriaInventario } from './inventarioAuditoria';
 import type { DadosAguardando } from './inventarioAguardandoRelatorio';
+import type { InventarioImportado } from './inventarioImportado';
+
+/** `alm_inventarios.origem` dos inventários criados pela importação da planilha. */
+export const ORIGEM_IMPORTACAO_PLANILHA = 'importacao_historica';
 
 export async function contextoAuditoriaInventario(id?: string): Promise<ContextoAuditoriaInventario> {
   const { data, error } = await supabase.rpc('alm_inv_contexto_auditoria' as any, { p_inventario: id ?? null } as any);
@@ -58,6 +62,8 @@ export interface InventarioRow {
   criterio: string | null;
   observacao: string | null;
   conferente_nome: string | null;
+  /** 'manual' (SISTEN) ou 'importacao_historica' (planilha). */
+  origem?: string | null;
   status: 'aberto' | 'concluido';
   concluido_em: string | null;
   criado_por_id: string | null;
@@ -155,6 +161,8 @@ export async function listarInventariosAbertos(): Promise<InventarioRow[]> {
 export interface InventarioHistorico {
   id?: string;
   data: string;
+  /** 'importacao_historica' = veio da planilha (cobertura mostrada à parte). */
+  origem?: string | null;
   itens: { material: string; deposito: string; status: StatusItemInventario; contagens: { id: string }[] }[];
 }
 
@@ -167,10 +175,24 @@ export interface InventarioHistorico {
  */
 export async function listarHistoricoInventarios(): Promise<InventarioHistorico[]> {
   return buscarTudo<InventarioHistorico>((de, ate) => (supabase.from as any)('alm_inventarios')
-    .select('id, data, itens:alm_inventario_itens(material, deposito, status, contagens:alm_inventario_contagens(id))')
+    .select('id, data, origem, itens:alm_inventario_itens(material, deposito, status, contagens:alm_inventario_contagens(id))')
     .eq('excluido', false)
     .order('id')
     .range(de, ate), 200);
+}
+
+/**
+ * Inventários importados da planilha (Base Lançamento), com a linha de origem
+ * de cada item. Aba própria da tela: na lista principal (200 mais recentes)
+ * eles sumiam no meio dos inventários do SISTEN.
+ */
+export async function listarInventariosImportados(): Promise<InventarioImportado[]> {
+  return buscarTudo<InventarioImportado>((de, ate) => (supabase.from as any)('alm_inventarios')
+    .select('id, codigo, data, observacao, itens:alm_inventario_itens(id, material, descricao, deposito, status, origem_linha, dados_origem)')
+    .eq('excluido', false)
+    .eq('origem', ORIGEM_IMPORTACAO_PLANILHA)
+    .order('id')
+    .range(de, ate), 100);
 }
 
 /** Um inventário só, com itens e contagens — para quem conta fora da tela do inventário. */
