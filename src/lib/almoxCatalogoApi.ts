@@ -16,6 +16,7 @@ import { localDb } from '../db/localDb';
 import { buscarTudo } from './buscarTudo';
 import { comprimirImagemUpload } from './imageCompression';
 import { isProjetoItem } from './demandas';
+import { descricaoDeposito } from './almoxarifado';
 import { SSMA_BOOK_EPIS_BUCKET } from './ssmaBookEpisApi';
 import { buscarMateriais, normalizarTermo, ehCodigoSapInativo } from './materiais';
 import { lotesDoCatalogo, normalizarLotesCatalogo, type LoteValidadeCatalogo } from './almoxCatalogoLotes';
@@ -92,6 +93,8 @@ export interface ItemConsumivelZl0024 {
   saldo_total: number;
   umb: string;
   depositos: string[];
+  /** Parte do saldo que está no depósito de Segregados (0300) — já somada em `saldo_total`. */
+  saldo_segregado?: number;
   item_catalogo?: CatalogoItem | null;
   tem_foto: boolean;
   url_foto?: string | null;
@@ -167,6 +170,34 @@ export function ehDepositoExcluidoSaldo(deposito?: string | null): boolean {
   const limpo = String(deposito).trim();
   const normalizado = /^\d+$/.test(limpo) ? limpo.padStart(4, '0') : limpo.toUpperCase();
   return DEPOSITOS_EXCLUIDOS_SALDO_CATALOGO.has(normalizado) || DEPOSITOS_EXCLUIDOS_SALDO_CATALOGO.has(limpo);
+}
+
+/** Depósito de material segregado (validade vencida ou separado para análise). */
+export const DEPOSITO_SEGREGADOS = '0300';
+
+/**
+ * Código de projeto (100000…) fica fora do catálogo: é peça/kit da obra,
+ * controlado pelos Projetos. Exceção: Químicos (0200) e Segregados (0300),
+ * onde o código de projeto é tinta, diluente e agente de cura da pintura
+ * (HEMPADUR epóxi, HEMPATHANE PU, thinner Hempel) que o almoxarifado guarda,
+ * etiqueta e conta. Mesma regra no gatilho `alm_catalogo_material_visto_registrar`.
+ */
+export const DEPOSITOS_PROJETO_NO_CATALOGO: ReadonlySet<string> = new Set(['0200', DEPOSITO_SEGREGADOS]);
+
+const chaveDepositoCatalogo = (deposito?: string | null): string => {
+  const limpo = String(deposito ?? '').trim();
+  return /^\d+$/.test(limpo) ? limpo.padStart(4, '0') : limpo.toUpperCase();
+};
+
+/** A linha da ZL0024 fica fora do catálogo por ser material de projeto guardado fora de Químicos/Segregados. */
+export function projetoForaDoCatalogo(material: string, deposito?: string | null): boolean {
+  return isProjetoItem(material) && !DEPOSITOS_PROJETO_NO_CATALOGO.has(chaveDepositoCatalogo(deposito));
+}
+
+/** "0300 - Segregados": código e nome curto do depósito (sem o parêntese explicativo). */
+export function rotuloDepositoCatalogo(deposito: string): string {
+  const nome = descricaoDeposito(deposito).replace(/\s*\(.*\)\s*$/, '').trim();
+  return nome ? `${deposito} - ${nome}` : deposito;
 }
 
 /**
@@ -764,8 +795,8 @@ export function filtrarEAgruparZl0024Consumiveis(
     // 1. Deve ter saldo na ZL0024
     if (quantidade <= 0) continue;
 
-    // 2. Não pode ser item de projeto (código 100000...)
-    if (isProjetoItem(material)) continue;
+    // 2. Não pode ser item de projeto (código 100000...), salvo tinta/diluente em Químicos ou Segregados
+    if (projetoForaDoCatalogo(material, row.deposito)) continue;
 
     const grpCodigo = String(row.grp_mercad || '').trim().toUpperCase();
     const infoGrupo = mapaGrupos.get(grpCodigo);
@@ -793,9 +824,11 @@ export function filtrarEAgruparZl0024Consumiveis(
     if (ehDepositoExcluidoSaldo(deposito)) continue;
 
     const itemExistente = mapaMateriais.get(material);
+    const segregado = chaveDepositoCatalogo(deposito) === DEPOSITO_SEGREGADOS ? quantidade : 0;
 
     if (itemExistente) {
       itemExistente.saldo_total = arredondarSaldo(itemExistente.saldo_total + quantidade);
+      itemExistente.saldo_segregado = arredondarSaldo((itemExistente.saldo_segregado ?? 0) + segregado);
       if (deposito && !itemExistente.depositos.includes(deposito)) {
         itemExistente.depositos.push(deposito);
       }
@@ -819,6 +852,7 @@ export function filtrarEAgruparZl0024Consumiveis(
         saldo_total: arredondarSaldo(quantidade),
         umb: String(row.umb || cat?.umb || 'UN').trim(),
         depositos: deposito ? [deposito] : [],
+        saldo_segregado: segregado,
         item_catalogo: cat,
         tem_foto: temFotoCat || temFotoEpi,
         url_foto: cat?.url_imagem || epi?.url_imagem || null,
@@ -905,9 +939,11 @@ export function montarListaCatalogo(
   const lista = [...atuais];
   const presentes = new Set(lista.map(it => it.codigo_sap));
 
+  // O gatilho que grava `vistos` já aplica a regra do código de projeto
+  // (só entra o de Químicos/Segregados) — aqui não se refiltra.
   for (const v of vistos) {
     const codigo = String(v.codigo_sap || '').trim();
-    if (!codigo || presentes.has(codigo) || isProjetoItem(codigo)) continue;
+    if (!codigo || presentes.has(codigo)) continue;
     const grpCodigo = String(v.grp_mercad || '').trim().toUpperCase();
     const infoGrupo = mapaGrupos.get(grpCodigo);
     lista.push({
@@ -969,7 +1005,7 @@ export function buscarMateriaisParaAdicao(
 
   for (const row of estoque) {
     const mat = String(row.material || '').trim();
-    if (!mat || isProjetoItem(mat)) continue;
+    if (!mat || projetoForaDoCatalogo(mat, row.deposito)) continue;
 
     const desc = String(row.txt_breve_material || '').trim();
     const textoTecnico = String(row.texto_pedido_compra || '').trim();
@@ -1375,15 +1411,16 @@ export async function carregarDadosCatalogoCompleto(_forcar = false): Promise<Da
   }
 
   // Mapa de saldos atuais da ZL0024 excluindo depósitos fora do almoxarifado (ex: 0105 - Transferência Produção)
-  const mapaSaldos = new Map<string, { saldo: number; depositos: string[] }>();
+  const mapaSaldos = new Map<string, { saldo: number; depositos: string[]; segregado: number }>();
   if (estoqueLocal && estoqueLocal.length > 0) {
     for (const row of estoqueLocal) {
       const mat = String(row.material || '').trim();
       const dep = String(row.deposito || '').trim();
-      if (!mat || ehDepositoExcluidoSaldo(dep)) continue;
+      if (!mat || ehDepositoExcluidoSaldo(dep) || projetoForaDoCatalogo(mat, dep)) continue;
       const q = Math.max(0, Number(row.quantidade) || 0);
-      const atual = mapaSaldos.get(mat) || { saldo: 0, depositos: [] };
+      const atual = mapaSaldos.get(mat) || { saldo: 0, depositos: [], segregado: 0 };
       atual.saldo = arredondarSaldo(atual.saldo + q);
+      if (chaveDepositoCatalogo(dep) === DEPOSITO_SEGREGADOS) atual.segregado = arredondarSaldo(atual.segregado + q);
       if (dep && !atual.depositos.includes(dep)) atual.depositos.push(dep);
       mapaSaldos.set(mat, atual);
     }
@@ -1413,6 +1450,7 @@ export async function carregarDadosCatalogoCompleto(_forcar = false): Promise<Da
 
     it.saldo_total = saldoAtualizado;
     it.depositos = depositosAtualizados;
+    if (estoqueLocal && estoqueLocal.length > 0) it.saldo_segregado = infoEstoque?.segregado ?? 0;
 
     // O registro e a URL vêm sempre da tabela/Book de EPIs: o que a lista
     // fixa guardou pode ter sido trocado por outro usuário, e a URL assinada
@@ -1421,6 +1459,7 @@ export async function carregarDadosCatalogoCompleto(_forcar = false): Promise<Da
       ...it,
       saldo_total: saldoAtualizado,
       depositos: depositosAtualizados,
+      saldo_segregado: it.saldo_segregado ?? 0,
       item_catalogo: cat ?? null,
       tem_foto: temFotoCat || temFotoEpi,
       url_foto: cat?.url_imagem || epi?.url_imagem || null,
@@ -1447,6 +1486,7 @@ export async function carregarDadosCatalogoCompleto(_forcar = false): Promise<Da
         saldo_total: infoEstoque ? infoEstoque.saldo : arredondarSaldo(cat.saldo_zl0024 || 0),
         umb: cat.umb || 'UN',
         depositos: infoEstoque ? infoEstoque.depositos : [],
+        saldo_segregado: infoEstoque?.segregado ?? 0,
         item_catalogo: cat,
         tem_foto: Boolean(cat.imagem_path),
         url_foto: cat.url_imagem || null,

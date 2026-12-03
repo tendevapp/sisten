@@ -14,7 +14,7 @@ import { useEffect, useState } from 'react';
 import { Camera, ClipboardList, Loader2, Pencil, Printer, ShieldCheck } from 'lucide-react';
 import Modal, { ModalBody, ModalFooter, ModalHeader } from '../ui/Modal';
 import {
-  formatarSaldo, listarFotosAdicionais, type FotoAdicionalCatalogo, type ItemConsumivelZl0024,
+  formatarSaldo, listarFotosAdicionais, rotuloDepositoCatalogo, type FotoAdicionalCatalogo, type ItemConsumivelZl0024,
 } from '../../lib/almoxCatalogoApi';
 import { lotesDoCatalogo } from '../../lib/almoxCatalogoLotes';
 import { formatarAlteracao } from '../../lib/filtroDataAlteracao';
@@ -171,7 +171,14 @@ export default function CatalogoItemDetalhe({
               </span>
             </Linha>
           )}
-          <Linha rotulo="Depósitos" mono>{item.depositos.join(', ') || '—'}</Linha>
+          <Linha rotulo="Depósitos">{item.depositos.map(rotuloDepositoCatalogo).join(', ') || '—'}</Linha>
+          {(item.saldo_segregado ?? 0) > 0 && (
+            <Linha rotulo="Segregado">
+              <span className="font-bold" style={{ color: 'var(--status-serious)' }}>
+                {formatarSaldo(item.saldo_segregado!)} {item.umb} no 0300 (já somado no saldo)
+              </span>
+            </Linha>
+          )}
           {minimo !== null && minimo !== undefined && (
             <Linha rotulo="Estoque mínimo" mono>{Number(minimo).toLocaleString('pt-BR')} {item.umb}</Linha>
           )}

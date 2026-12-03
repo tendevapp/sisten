@@ -12,7 +12,7 @@
  */
 
 import { memo } from 'react';
-import { Camera, ClipboardList, Loader2, MapPin, Pencil, ShieldCheck } from 'lucide-react';
+import { Ban, Camera, ClipboardList, Loader2, MapPin, Pencil, ShieldCheck } from 'lucide-react';
 import { formatarSaldo, type ItemConsumivelZl0024 } from '../../lib/almoxCatalogoApi';
 import { resumoUltimaContagem, type UltimaContagem } from '../../lib/inventarioUltimaContagem';
 import type { BaixaPendenteMaterial } from '../../lib/baixasPendentesCatalogo';
@@ -106,6 +106,12 @@ function CatalogoItemTile({
               <p className="flex items-center gap-1 truncate font-mono text-[10px]" style={{ color: 'var(--ink-muted)' }} title={posicao}>
                 <MapPin className="h-3 w-3 shrink-0" />
                 <span className="truncate">{posicao}</span>
+              </p>
+            )}
+            {(item.saldo_segregado ?? 0) > 0 && (
+              <p className="flex items-center gap-1 text-[10px] font-bold" style={{ color: 'var(--status-serious)' }}>
+                <Ban className="h-3 w-3 shrink-0" />
+                <span className="truncate">{formatarSaldo(item.saldo_segregado!)} {item.umb} segregado (0300)</span>
               </p>
             )}
             {ultima !== undefined && (

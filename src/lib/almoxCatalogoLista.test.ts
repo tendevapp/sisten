@@ -12,7 +12,7 @@ vi.mock('../db/supabaseClient', () => ({ supabase: null }));
 vi.mock('../db/localDb', () => ({ localDb: {} }));
 
 import {
-  filtrarEAgruparZl0024Consumiveis, montarListaCatalogo,
+  filtrarEAgruparZl0024Consumiveis, montarListaCatalogo, projetoForaDoCatalogo, rotuloDepositoCatalogo,
   type ItemConsumivelZl0024, type MaterialVistoCatalogo,
 } from './almoxCatalogoApi';
 import type { EstoqueItem } from '../types';
@@ -42,10 +42,19 @@ describe('montarListaCatalogo', () => {
     expect(lista[1]).toMatchObject({ descricao: 'ITEM ZERADO', saldo_total: 0, depositos: [] });
   });
 
-  it('mantém o que o aparelho já mostrava e deixa de fora item de projeto', () => {
-    const anterior = [{ codigo_sap: '2222222', descricao: 'ANTIGO', saldo_total: 5, depositos: ['0001'] } as ItemConsumivelZl0024];
-    const lista = montarListaCatalogo([], [visto('1000001234')], anterior, []);
+  it('mantém o que o aparelho já mostrava e deixa de fora item de projeto guardado no aparelho', () => {
+    const anterior = [
+      { codigo_sap: '2222222', descricao: 'ANTIGO', saldo_total: 5, depositos: ['0001'] } as ItemConsumivelZl0024,
+      { codigo_sap: '100000000000020580', descricao: 'PARAFUSO TORRE', saldo_total: 9, depositos: ['0001'] } as ItemConsumivelZl0024,
+    ];
+    const lista = montarListaCatalogo([], [], anterior, []);
     expect(lista.map(i => i.codigo_sap)).toEqual(['2222222']);
+    expect(lista[0].saldo_total).toBe(0);
+  });
+
+  it('código de projeto que o gatilho guardou (tinta do 0200 que zerou) continua no catálogo', () => {
+    const lista = montarListaCatalogo([], [visto('100000000000020506', 'T 08080 DILUENTE PU HEMPELTHINNER')], [], []);
+    expect(lista.map(i => i.codigo_sap)).toEqual(['100000000000020506']);
     expect(lista[0].saldo_total).toBe(0);
   });
 
@@ -54,5 +63,36 @@ describe('montarListaCatalogo', () => {
       { codigo: 'M14001001', denominacao: 'ABRASIVOS', classificacao_nivel1: 'CONSUMÍVEL', classificacao_nivel2: 'MRO - Manutenção' },
     ]);
     expect(lista[0].classificacao_nivel2).toBe('MRO - Manutenção');
+  });
+});
+
+describe('código de projeto e depósito de Segregados', () => {
+  it('tinta com código de projeto entra quando está em Químicos (0200) ou Segregados (0300)', () => {
+    expect(projetoForaDoCatalogo('100000000000044974', '0200')).toBe(false);
+    expect(projetoForaDoCatalogo('100000000000044974', '300')).toBe(false);
+    expect(projetoForaDoCatalogo('100000000000020580', '0001')).toBe(true);
+    expect(projetoForaDoCatalogo('1430880', '0001')).toBe(false);
+  });
+
+  it('agrupa: HEMPADUR do 0200 entra, parafuso de projeto do 0001 fica fora', () => {
+    const atuais = filtrarEAgruparZl0024Consumiveis([
+      linhaZl({ material: '100000000000044974', deposito: '0200', quantidade: 163, txt_breve_material: 'HEMPADUR AVANTGUARD 750' }),
+      linhaZl({ material: '100000000000020580', deposito: '0001', quantidade: 4171, txt_breve_material: 'SCR HEX CAP M12' }),
+    ], [], [], false);
+    expect(atuais.map(i => i.codigo_sap)).toEqual(['100000000000044974']);
+  });
+
+  it('separa a parte do saldo que está segregada (0300), já somada no total', () => {
+    const [item] = filtrarEAgruparZl0024Consumiveis([
+      linhaZl({ material: '1263205', deposito: '0200', quantidade: 4 }),
+      linhaZl({ material: '1263205', deposito: '0300', quantidade: 11 }),
+    ], [], [], false);
+    expect(item).toMatchObject({ saldo_total: 15, saldo_segregado: 11, depositos: ['0200', '0300'] });
+  });
+
+  it('rótulo curto do depósito, sem o parêntese explicativo', () => {
+    expect(rotuloDepositoCatalogo('0300')).toBe('0300 - Segregados');
+    expect(rotuloDepositoCatalogo('0200')).toBe('0200 - Químicos');
+    expect(rotuloDepositoCatalogo('9999')).toBe('9999');
   });
 });

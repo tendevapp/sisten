@@ -42,6 +42,7 @@ import {
   substituirFotoAdicional,
   formatarSaldo,
   arredondarSaldo,
+  rotuloDepositoCatalogo,
   MAX_FOTOS_ADICIONAIS,
   type FotoAdicionalCatalogo,
   type ItemConsumivelZl0024,
@@ -466,6 +467,8 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
           it.grupo_mercadorias,
           it.classificacao_nivel2,
           posicaoDoItem(it),
+          // "segregado", "químicos": acha pelo nome do depósito em que o item tem saldo.
+          ...it.depositos.map(rotuloDepositoCatalogo),
         ], tokens);
         if (!hit) return false;
       }
@@ -1939,7 +1942,7 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
               <option value="todos">Todos os depósitos ({opcoesDepositos.length})</option>
               <option value="sem_deposito">Sem saldo em depósito</option>
               {opcoesDepositos.map(dep => (
-                <option key={dep} value={dep}>Depósito {dep}</option>
+                <option key={dep} value={dep}>{rotuloDepositoCatalogo(dep)}</option>
               ))}
             </select>
           </div>
@@ -2264,6 +2267,11 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
                     </td>
                     <td className="py-2 px-3 font-mono text-[11px] font-bold whitespace-nowrap" style={{ color: 'var(--ink-secondary)' }}>
                       {posicaoDoItem(item) || '—'}
+                      {(item.saldo_segregado ?? 0) > 0 && (
+                        <div className="font-sans text-[10px] font-bold" style={{ color: 'var(--status-serious)' }}>
+                          {formatarSaldo(item.saldo_segregado!)} {item.umb} segregado (0300)
+                        </div>
+                      )}
                     </td>
                     <td className="py-2 px-3 text-center whitespace-nowrap">
                       {(() => {
