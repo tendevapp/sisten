@@ -1826,11 +1826,13 @@ export function ModalContagem({
   const proxima = proximaContagem(item);
   const qtdNum = qtd.trim() === '' ? NaN : Number(qtd.replace(',', '.'));
   const qtdValida = Number.isFinite(qtdNum) && qtdNum >= 0;
-  const causaValida = !!causa && causaDetalhe.trim().length >= 5;
+  // Recontagem pede só a causa; o detalhe é opcional. Encerrar exige os dois.
+  const causaValida = !!causa;
+  const encerramentoValido = causaValida && causaDetalhe.trim().length >= 5;
 
   const enviar = async () => {
     if (!qtdValida) { toast.error('Informe a quantidade contada (zero ou mais).'); return; }
-    if ((proxima ?? 1) >= 2 && !causaValida) { toast.error('Informe a causa provável e o detalhe da recontagem.'); return; }
+    if ((proxima ?? 1) >= 2 && !causaValida) { toast.error('Informe a causa provável da diferença anterior.'); return; }
     setEnviando(true);
     try {
       const r = await registrarContagem(item.id, {
@@ -1874,7 +1876,7 @@ export function ModalContagem({
   };
 
   const encerrar = async () => {
-    if (!causaValida) { toast.error('Informe a causa provável e o detalhe antes de encerrar.'); return; }
+    if (!encerramentoValido) { toast.error('Informe a causa provável e o detalhe (mínimo 5 caracteres) antes de encerrar.'); return; }
     setEnviando(true);
     try {
       const r = await encerrarItemInventario(item.id, causa as CausaInventario, causaDetalhe);
@@ -2093,7 +2095,7 @@ export function ModalContagem({
 
         {((fase === 'contar' && (proxima ?? 1) >= 2) || fase === 'decidir') && <div className="space-y-2 rounded-xl border p-3" style={{ borderColor: 'var(--hairline)' }}>
           <Campo rotulo="Causa provável da diferença anterior" obrigatorio><select className={inputCls} value={causa} onChange={e => setCausa(e.target.value as CausaInventario | '')}><option value="">Selecione…</option>{Object.entries(CAUSAS_INVENTARIO).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></Campo>
-          <Campo rotulo="Detalhe / evidência / documento verificado" obrigatorio><textarea className={inputCls} value={causaDetalhe} onChange={e => setCausaDetalhe(e.target.value)} minLength={5} /></Campo>
+          <Campo rotulo={fase === 'decidir' ? 'Detalhe / evidência / documento verificado (obrigatório para encerrar)' : 'Detalhe / evidência / documento verificado (opcional)'}><textarea className={inputCls} value={causaDetalhe} onChange={e => setCausaDetalhe(e.target.value)} /></Campo>
           <p className="text-[11px]">Classificação declarada para investigação. Use “Em apuração” se a causa ainda não estiver comprovada.</p>
         </div>}
 
@@ -2148,7 +2150,7 @@ export function ModalContagem({
             >
               <X className="h-3.5 w-3.5" /> Fechar sem recontar
             </button>
-            <button onClick={() => void encerrar()} disabled={enviando || !causaValida} className={btnSec} style={{ borderColor: 'var(--status-critical)', color: 'var(--status-critical)' }}>
+            <button onClick={() => void encerrar()} disabled={enviando || !encerramentoValido} className={btnSec} style={{ borderColor: 'var(--status-critical)', color: 'var(--status-critical)' }}>
               {enviando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Eye className="h-3.5 w-3.5" />} Não, mostrar saldo
             </button>
             <button onClick={() => { setFase('contar'); iniciadaRef.current = new Date().toISOString(); }} disabled={enviando || proxima == null} className={btnPri} style={{ background: 'var(--brand)' }}>
