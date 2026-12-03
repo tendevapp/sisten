@@ -30,6 +30,20 @@ export function procurarAoVoltar(ultimaProcura: number | null, agora: number): b
   return ultimaProcura === null || agora - ultimaProcura >= PROCURAR_AO_VOLTAR_MINIMO_MS;
 }
 
+/**
+ * Busca periódica (a cada 30 min) só com a tela à vista, ou na TV. Aba
+ * escondida procura ao voltar (`procurarAoVoltar`) e recebe a versão nova
+ * quando outra aba do aparelho a instala. Antes buscava a noite inteira em
+ * toda aba esquecida aberta: sw.js + workbox a cada 30 min (dez/2026, cota de
+ * requisições da Vercel).
+ */
+export function procurarNoIntervalo(p: { visivel: boolean; ehTv: boolean }): boolean {
+  return p.visivel || p.ehTv;
+}
+
+/** Disparado na janela quando a versão nova assumiu (o `NovaVersaoAviso` escuta). */
+export const EVENTO_VERSAO_NOVA = 'sisten:versao-nova';
+
 export type MotivoAvaliacao = 'tick' | 'navegacao' | 'voltou';
 
 export function momentoDeAtualizar(p: {
@@ -86,7 +100,9 @@ export function iniciarAtualizacaoApp(opcoes: { ehTv: () => boolean }): void {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!tinhaControlador) return;
     versaoNovaPronta = true;
-    avaliar('tick');
+    if (!avaliar('tick')) {
+      try { window.dispatchEvent(new Event(EVENTO_VERSAO_NOVA)); } catch { /* ignora */ }
+    }
   });
 
   let ultimaProcura: number | null = null;
@@ -94,7 +110,10 @@ export function iniciarAtualizacaoApp(opcoes: { ehTv: () => boolean }): void {
     ultimaProcura = Date.now();
     navigator.serviceWorker.getRegistration().then(r => r?.update()).catch(() => {});
   };
-  window.setInterval(() => { procurar(); avaliar('tick'); }, VERIFICAR_A_CADA_MS);
+  window.setInterval(() => {
+    if (procurarNoIntervalo({ visivel: document.visibilityState === 'visible', ehTv: ehTvAtual() })) procurar();
+    avaliar('tick');
+  }, VERIFICAR_A_CADA_MS);
   // Timers de aba escondida rodam no máx. 1×/min: confere de minuto em minuto.
   window.setInterval(() => { if (document.visibilityState === 'hidden') avaliar('tick'); }, 60_000);
 

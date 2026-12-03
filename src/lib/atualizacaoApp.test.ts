@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { OCULTA_MINIMO_MS, PROCURAR_AO_VOLTAR_MINIMO_MS, momentoDeAtualizar, procurarAoVoltar } from './atualizacaoApp';
+import { OCULTA_MINIMO_MS, PROCURAR_AO_VOLTAR_MINIMO_MS, momentoDeAtualizar, procurarAoVoltar, procurarNoIntervalo } from './atualizacaoApp';
+
+describe('busca periódica de versão nova (cada busca é sw.js + workbox na Vercel)', () => {
+  it('aba escondida não busca no intervalo (procura ao voltar)', () => {
+    expect(procurarNoIntervalo({ visivel: false, ehTv: false })).toBe(false);
+  });
+  it('tela à vista busca', () => {
+    expect(procurarNoIntervalo({ visivel: true, ehTv: false })).toBe(true);
+  });
+  it('TV busca mesmo sem foco', () => {
+    expect(procurarNoIntervalo({ visivel: false, ehTv: true })).toBe(true);
+  });
+});
 
 describe('procurar versão nova ao voltar à tela (cada busca baixa o sw.js do servidor)', () => {
   it('voltou logo depois da última busca: não procura de novo', () => {

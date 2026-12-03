@@ -211,10 +211,16 @@ export default defineConfig(() => {
               handler: 'NetworkFirst',
               options: { cacheName: 'sisten-qualidade-catalogo', networkTimeoutSeconds: 4, expiration: { maxEntries: 2 } },
             },
+            // CacheFirst (era StaleWhileRevalidate, que ia à Vercel a cada
+            // ilustração exibida — dezenas por checklist aberto). As imagens
+            // não mudam desde 09/2026; se uma mudar, troque o nome do arquivo.
             {
               urlPattern: ({ url }) => url.pathname.startsWith('/qualidade-internos-mecanicos/') || url.pathname.startsWith('/qualidade/'),
-              handler: 'StaleWhileRevalidate',
-              options: { cacheName: 'sisten-qualidade-ilustracoes', expiration: { maxEntries: 1000 } },
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'sisten-qualidade-ilustracoes',
+                expiration: { maxEntries: 1000, maxAgeSeconds: 60 * 60 * 24 * 90 },
+              },
             },
           ],
         },
