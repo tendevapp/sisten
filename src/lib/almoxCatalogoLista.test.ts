@@ -12,7 +12,7 @@ vi.mock('../db/supabaseClient', () => ({ supabase: null }));
 vi.mock('../db/localDb', () => ({ localDb: {} }));
 
 import {
-  filtrarEAgruparZl0024Consumiveis, montarListaCatalogo, projetoForaDoCatalogo, rotuloDepositoCatalogo,
+  filtrarEAgruparZl0024Consumiveis, montarListaCatalogo, projetoForaDoCatalogo, rotuloDepositoCatalogo, sinonimosBuscaCatalogo,
   type ItemConsumivelZl0024, type MaterialVistoCatalogo,
 } from './almoxCatalogoApi';
 import type { EstoqueItem } from '../types';
@@ -94,5 +94,24 @@ describe('código de projeto e depósito de Segregados', () => {
     expect(rotuloDepositoCatalogo('0300')).toBe('0300 - Segregados');
     expect(rotuloDepositoCatalogo('0200')).toBe('0200 - Químicos');
     expect(rotuloDepositoCatalogo('9999')).toBe('9999');
+  });
+});
+
+describe('sinônimos da busca do catálogo', () => {
+  const acha = (descricao: string, termo: string) => sinonimosBuscaCatalogo(descricao).includes(termo);
+  it('epóxi pela abreviação do SAP e pela marca', () => {
+    expect(acha('08450 DILUENTE ZINCO EPOX HEMPEL THINNER', 'epoxi')).toBe(true);
+    expect(acha('TINTA EPX PIS VM SG 3,6L', 'epoxi')).toBe(true);
+    expect(acha('45889111500015 HEMPADUR MASTIC 45889', 'epoxi')).toBe(true);
+  });
+  it('PU, diluente, tinta e zinco', () => {
+    expect(acha('5561910170175 HEMPATHANE HS 55619 RAL', 'pu')).toBe(true);
+    expect(acha('5561910170175 HEMPATHANE HS 55619 RAL', 'tinta')).toBe(true);
+    expect(acha('T 08080 DILUENTE PU HEMPELTHINNER', 'diluente')).toBe(true);
+    expect(acha('COMPOSTO GALVANIZ FRIO ZN85% 300ML', 'zinco')).toBe(true);
+  });
+  it('não inventa: "PUNHO" não é PU, parafuso não ganha sinônimo', () => {
+    expect(sinonimosBuscaCatalogo('PUNHO LUVA RASPA')).toBe('');
+    expect(sinonimosBuscaCatalogo('PARAFUSO SEXT M12')).toBe('');
   });
 });

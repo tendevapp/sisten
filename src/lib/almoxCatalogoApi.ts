@@ -194,6 +194,27 @@ export function projetoForaDoCatalogo(material: string, deposito?: string | null
   return isProjetoItem(material) && !DEPOSITOS_PROJETO_NO_CATALOGO.has(chaveDepositoCatalogo(deposito));
 }
 
+/**
+ * Palavras que a descrição do SAP abrevia ou troca pela marca, para a busca do
+ * catálogo achar pelo nome que o almoxarife usa: "EPOX"/"EPX"/HEMPADUR são
+ * epóxi, HEMPATHANE é PU, THINNER é diluente, CURING AGENT é agente de cura.
+ * A busca casa trecho do texto, então "epoxi" não achava "EPOX".
+ */
+const SINONIMOS_BUSCA_CATALOGO: Array<[RegExp, string]> = [
+  [/\bEPO?X|\bEPOXI|HEMPADUR/i, 'epoxi epóxi'],
+  [/\bPU\b|HEMPATHANE|POLIURET/i, 'pu poliuretano'],
+  [/HEMPADUR|HEMPATHANE|HEMPEL|CURING AGENT/i, 'tinta pintura hempel'],
+  [/THINNER/i, 'diluente thinner'],
+  [/CURING AGENT/i, 'agente de cura catalisador endurecedor'],
+  [/\bZN\b|ZN\d|ZINC/i, 'zinco'],
+];
+
+export function sinonimosBuscaCatalogo(...textos: Array<string | null | undefined>): string {
+  const alvo = textos.filter(Boolean).join(' ');
+  if (!alvo) return '';
+  return SINONIMOS_BUSCA_CATALOGO.filter(([re]) => re.test(alvo)).map(([, palavras]) => palavras).join(' ');
+}
+
 /** "0300 - Segregados": código e nome curto do depósito (sem o parêntese explicativo). */
 export function rotuloDepositoCatalogo(deposito: string): string {
   const nome = descricaoDeposito(deposito).replace(/\s*\(.*\)\s*$/, '').trim();

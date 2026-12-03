@@ -43,6 +43,7 @@ import {
   formatarSaldo,
   arredondarSaldo,
   rotuloDepositoCatalogo,
+  sinonimosBuscaCatalogo,
   MAX_FOTOS_ADICIONAIS,
   type FotoAdicionalCatalogo,
   type ItemConsumivelZl0024,
@@ -469,6 +470,8 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
           posicaoDoItem(it),
           // "segregado", "químicos": acha pelo nome do depósito em que o item tem saldo.
           ...it.depositos.map(rotuloDepositoCatalogo),
+          // "epoxi" acha EPOX/EPX/HEMPADUR, "pu" acha HEMPATHANE, "diluente" acha THINNER.
+          sinonimosBuscaCatalogo(it.descricao, it.texto_tecnico),
         ], tokens);
         if (!hit) return false;
       }
