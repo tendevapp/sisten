@@ -12,7 +12,7 @@ vi.mock('../db/supabaseClient', () => ({ supabase: null }));
 vi.mock('../db/localDb', () => ({ localDb: {} }));
 
 import {
-  filtrarEAgruparZl0024Consumiveis, montarListaCatalogo, projetoForaDoCatalogo, rotuloDepositoCatalogo, sinonimosBuscaCatalogo,
+  calcularSaldoMaterialEstoque, filtrarEAgruparZl0024Consumiveis, montarListaCatalogo, projetoForaDoCatalogo, rotuloDepositoCatalogo, sinonimosBuscaCatalogo,
   type ItemConsumivelZl0024, type MaterialVistoCatalogo,
 } from './almoxCatalogoApi';
 import type { EstoqueItem } from '../types';
@@ -82,12 +82,24 @@ describe('código de projeto e depósito de Segregados', () => {
     expect(atuais.map(i => i.codigo_sap)).toEqual(['100000000000044974']);
   });
 
-  it('separa a parte do saldo que está segregada (0300), já somada no total', () => {
+  it('segregado (0300) não soma no saldo: vai para saldo_segregado', () => {
     const [item] = filtrarEAgruparZl0024Consumiveis([
       linhaZl({ material: '1263205', deposito: '0200', quantidade: 4 }),
       linhaZl({ material: '1263205', deposito: '0300', quantidade: 11 }),
     ], [], [], false);
-    expect(item).toMatchObject({ saldo_total: 15, saldo_segregado: 11, depositos: ['0200', '0300'] });
+    // Segregado fica fora do saldo, mas o depósito continua listado (filtro).
+    expect(item).toMatchObject({ saldo_total: 4, saldo_segregado: 11, depositos: ['0200', '0300'] });
+  });
+
+  it('item só no 0300 aparece com saldo 0 e o segregado à parte', () => {
+    const [item] = filtrarEAgruparZl0024Consumiveis([
+      linhaZl({ material: '1426486', deposito: '0300', quantidade: 6 }),
+    ], [], [], false);
+    expect(item).toMatchObject({ saldo_total: 0, saldo_segregado: 6, depositos: ['0300'] });
+    expect(calcularSaldoMaterialEstoque([
+      { material: '1426486', deposito: '0300', quantidade: 6 },
+      { material: '1426486', deposito: '0001', quantidade: 2 },
+    ] as any, '1426486')).toEqual({ saldo: 2, depositos: ['0300', '0001'] });
   });
 
   it('rótulo curto do depósito, sem o parêntese explicativo', () => {

@@ -175,7 +175,7 @@ export default function CatalogoItemDetalhe({
           {(item.saldo_segregado ?? 0) > 0 && (
             <Linha rotulo="Segregado">
               <span className="font-bold" style={{ color: 'var(--status-serious)' }}>
-                {formatarSaldo(item.saldo_segregado!)} {item.umb} no 0300 (já somado no saldo)
+                {formatarSaldo(item.saldo_segregado!)} {item.umb} no 0300 (fora do saldo)
               </span>
             </Linha>
           )}

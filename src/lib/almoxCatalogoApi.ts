@@ -93,7 +93,7 @@ export interface ItemConsumivelZl0024 {
   saldo_total: number;
   umb: string;
   depositos: string[];
-  /** Parte do saldo que está no depósito de Segregados (0300) — já somada em `saldo_total`. */
+  /** Quantidade no depósito de Segregados (0300) — FORA de `saldo_total` (não disponível). */
   saldo_segregado?: number;
   item_catalogo?: CatalogoItem | null;
   tem_foto: boolean;
@@ -189,6 +189,15 @@ const chaveDepositoCatalogo = (deposito?: string | null): string => {
   return /^\d+$/.test(limpo) ? limpo.padStart(4, '0') : limpo.toUpperCase();
 };
 
+/**
+ * Segregados (0300) aparecem no catálogo, mas NÃO somam no saldo: é material
+ * vencido ou separado para análise, não disponível para retirada. A quantidade
+ * vai para `saldo_segregado` e o depósito continua em `depositos` (filtro).
+ */
+export function ehDepositoSegregado(deposito?: string | null): boolean {
+  return chaveDepositoCatalogo(deposito) === DEPOSITO_SEGREGADOS;
+}
+
 /** A linha da ZL0024 fica fora do catálogo por ser material de projeto guardado fora de Químicos/Segregados. */
 export function projetoForaDoCatalogo(material: string, deposito?: string | null): boolean {
   return isProjetoItem(material) && !DEPOSITOS_PROJETO_NO_CATALOGO.has(chaveDepositoCatalogo(deposito));
@@ -243,7 +252,7 @@ export function calcularSaldoMaterialEstoque(
     const dep = String(row.deposito || '').trim();
     if (ehDepositoExcluidoSaldo(dep)) continue;
     const q = Math.max(0, Number(row.quantidade) || 0);
-    saldo += q;
+    if (!ehDepositoSegregado(dep)) saldo += q;
     if (dep && !depositos.includes(dep)) depositos.push(dep);
   }
   return { saldo: arredondarSaldo(saldo), depositos };
@@ -845,10 +854,10 @@ export function filtrarEAgruparZl0024Consumiveis(
     if (ehDepositoExcluidoSaldo(deposito)) continue;
 
     const itemExistente = mapaMateriais.get(material);
-    const segregado = chaveDepositoCatalogo(deposito) === DEPOSITO_SEGREGADOS ? quantidade : 0;
+    const segregado = ehDepositoSegregado(deposito) ? quantidade : 0;
 
     if (itemExistente) {
-      itemExistente.saldo_total = arredondarSaldo(itemExistente.saldo_total + quantidade);
+      itemExistente.saldo_total = arredondarSaldo(itemExistente.saldo_total + quantidade - segregado);
       itemExistente.saldo_segregado = arredondarSaldo((itemExistente.saldo_segregado ?? 0) + segregado);
       if (deposito && !itemExistente.depositos.includes(deposito)) {
         itemExistente.depositos.push(deposito);
@@ -870,7 +879,7 @@ export function filtrarEAgruparZl0024Consumiveis(
         grupo_mercadorias: String(row.grupo_mercadorias || infoGrupo?.denominacao || cat?.grupo_mercadorias || (epi ? 'EPI E UNIFORMES' : '')).trim(),
         classificacao_nivel1: infoGrupo?.classificacao_nivel1 || cat?.classificacao_nivel1 || (nivel1 ? 'CONSUMÍVEL' : 'CONSUMÍVEL'),
         classificacao_nivel2: nivel2 || cat?.classificacao_nivel2 || (epi ? 'EPI - Segurança' : ''),
-        saldo_total: arredondarSaldo(quantidade),
+        saldo_total: arredondarSaldo(quantidade - segregado),
         umb: String(row.umb || cat?.umb || 'UN').trim(),
         depositos: deposito ? [deposito] : [],
         saldo_segregado: segregado,
@@ -1050,7 +1059,7 @@ export function buscarMateriaisParaAdicao(
     const temFotoEpi = !temFotoCat && Boolean(epi?.imagem_path);
     const dep = String(row.deposito || '').trim();
     const depExcluido = ehDepositoExcluidoSaldo(dep);
-    const qtd = depExcluido ? 0 : Math.max(0, Number(row.quantidade) || 0);
+    const qtd = depExcluido || ehDepositoSegregado(dep) ? 0 : Math.max(0, Number(row.quantidade) || 0);
 
     const existente = mapaCandidatos.get(mat);
     if (existente) {
@@ -1440,8 +1449,8 @@ export async function carregarDadosCatalogoCompleto(_forcar = false): Promise<Da
       if (!mat || ehDepositoExcluidoSaldo(dep) || projetoForaDoCatalogo(mat, dep)) continue;
       const q = Math.max(0, Number(row.quantidade) || 0);
       const atual = mapaSaldos.get(mat) || { saldo: 0, depositos: [], segregado: 0 };
-      atual.saldo = arredondarSaldo(atual.saldo + q);
-      if (chaveDepositoCatalogo(dep) === DEPOSITO_SEGREGADOS) atual.segregado = arredondarSaldo(atual.segregado + q);
+      if (ehDepositoSegregado(dep)) atual.segregado = arredondarSaldo(atual.segregado + q);
+      else atual.saldo = arredondarSaldo(atual.saldo + q);
       if (dep && !atual.depositos.includes(dep)) atual.depositos.push(dep);
       mapaSaldos.set(mat, atual);
     }
