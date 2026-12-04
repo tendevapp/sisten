@@ -16,7 +16,7 @@ import {
   ArrowLeft, RefreshCw, Search, Camera, ImageIcon, CheckCircle2,
   AlertCircle, X, Download, Filter, Eye, Trash2, Layers,
   Boxes, Sparkles, Tag, ShieldCheck, FileText, Check,
-  ChevronRight, ClipboardPaste, Upload, Plus, Printer, MapPin, SlidersHorizontal, GraduationCap, History, AlertTriangle, Crop, ClipboardX
+  ChevronRight, ClipboardPaste, Upload, Plus, Printer, MapPin, SlidersHorizontal, GraduationCap, History, AlertTriangle, Crop, ClipboardX, ClipboardList
 } from 'lucide-react';
 import { useToast } from '../../components/ui/Toast';
 import {
@@ -125,7 +125,7 @@ interface CadastroItensAlmoxProps {
   onNavigate: (path: string) => void;
 }
 
-type FiltroRapido = 'todos' | 'com_foto' | 'sem_foto' | 'com_localizacao' | 'sem_etiqueta' | 'baixa_pendente' | 'nunca_contado';
+type FiltroRapido = 'todos' | 'com_foto' | 'sem_foto' | 'com_localizacao' | 'sem_etiqueta' | 'baixa_pendente' | 'nunca_contado' | 'falta_inventario';
 /** 'off' = sem recorte; 'todos' = qualquer Jovem Aprendiz; senão, o id de um jovem. */
 type FiltroJovens = 'off' | 'todos' | string;
 type ModoVisualizacao = 'cards' | 'tabela';
@@ -483,6 +483,9 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
       if (filtroRapido === 'baixa_pendente' && !baixaDoItem(it.codigo_sap)) return false;
       // Sem nenhuma contagem em inventário não excluído (enquanto carrega, nada passa).
       if (filtroRapido === 'nunca_contado' && ultimaDoItem(it.codigo_sap) !== null) return false;
+      // O que falta para os 100% da cobertura do Inventário Cíclico: está na
+      // ZL0024 (depósitos que entram no inventário) e nunca foi contado.
+      if (filtroRapido === 'falta_inventario' && (it.depositos.length === 0 || ultimaDoItem(it.codigo_sap) !== null)) return false;
 
       // Filtro de Nível 2
       if (filtroNivel2 !== 'todos' && it.classificacao_nivel2 !== filtroNivel2) return false;
@@ -541,6 +544,9 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
     const etiquetaImpressa = itens.filter(i => i.item_catalogo?.etiqueta_impressa_em).length;
     const baixaPendente = itens.filter(i => baixaDoItem(i.codigo_sap)).length;
     const nuncaContado = ultimasContagens ? itens.filter(i => ultimaDoItem(i.codigo_sap) === null).length : null;
+    const naZl0024 = itens.filter(i => i.depositos.length > 0);
+    const faltaInventario = ultimasContagens ? naZl0024.filter(i => ultimaDoItem(i.codigo_sap) === null).length : null;
+    const baseInventario = naZl0024.length;
     let giroAlto = 0;
     let giroMedio = 0;
     let giroBaixo = 0;
@@ -556,7 +562,7 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
     }
 
     return {
-      total, comFoto, semFoto, comLocalizacao, pctCobertura, saldoTotal, etiquetaImpressa, baixaPendente, nuncaContado,
+      total, comFoto, semFoto, comLocalizacao, pctCobertura, saldoTotal, etiquetaImpressa, baixaPendente, nuncaContado, faltaInventario, baseInventario,
       giroAlto, giroMedio, giroBaixo, giroSemMov,
     };
   }, [itens, ultimosMovimentos, hoje, localizacoesDoItem, baixaDoItem, ultimoMovimentoDoItem, ultimasContagens, ultimaDoItem]);
@@ -1801,12 +1807,13 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
         </div>
       )}
 
-      {/* Busca e filtros: a busca tem a linha inteira até telas largas (xl) — dividindo
-          linha com as pílulas, ela encolhia até sobrar só a lupa no tablet. Pílulas e
-          Cards/Tabela vêm na linha de baixo; filtros secundários atrás de "Filtros" até lg. */}
+      {/* Busca e filtros: a busca tem a linha inteira — dividindo linha com as
+          pílulas, ela encolhia (tablet) ou as pílulas vazavam do cartão (desktop).
+          Pílulas e Cards/Tabela vêm na linha de baixo: rolam de lado no celular e
+          quebram linha a partir de lg. Filtros secundários atrás de "Filtros" até lg. */}
       <div className="rounded-xl border p-2.5 sm:p-4 space-y-2.5 sm:space-y-3" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-card)' }}>
-        <div className="flex flex-col xl:flex-row xl:items-center gap-2.5 sm:gap-3">
-          <div className="flex min-w-0 flex-1 items-start gap-2 xl:min-w-[22rem]">
+        <div className="flex flex-col gap-2.5 sm:gap-3">
+          <div className="flex min-w-0 flex-1 items-start gap-2">
             <SearchKeywordsChips
               chips={buscaChips}
               onChangeChips={setBuscaChips}
@@ -1837,7 +1844,7 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
 
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             {/* Filtros rápidos do catálogo */}
-            <div className="flex min-w-0 flex-1 xl:flex-none items-center gap-1 overflow-x-auto no-scrollbar rounded-lg border p-1" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-raised)' }}>
+            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar lg:flex-wrap lg:overflow-visible rounded-lg border p-1" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-raised)' }}>
               {([
                 { valor: 'todos', rotulo: 'Todos', n: itens.length, ativo: 'bg-amber-600', icone: null },
                 { valor: 'com_foto', rotulo: 'Com foto', n: kpis.comFoto, ativo: 'bg-emerald-600', icone: Check },
@@ -1846,6 +1853,7 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
                 { valor: 'sem_etiqueta', rotulo: 'Sem etiqueta', n: kpis.total - kpis.etiquetaImpressa, ativo: 'bg-rose-600', icone: Printer },
                 { valor: 'baixa_pendente', rotulo: 'Baixa pendente', n: kpis.baixaPendente, ativo: 'bg-orange-600', icone: AlertTriangle },
                 { valor: 'nunca_contado', rotulo: 'Nunca contado', n: kpis.nuncaContado ?? '…', ativo: 'bg-violet-600', icone: ClipboardX },
+                { valor: 'falta_inventario', rotulo: 'Falta no inventário', n: kpis.faltaInventario ?? '…', ativo: 'bg-indigo-600', icone: ClipboardList },
               ] as const).map(({ valor, rotulo, n, ativo, icone: Icone }) => (
                 <button
                   key={valor}
@@ -1856,7 +1864,11 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
                     ? 'Itens com Requisição no Balcão ou Solicitação Extraordinária ainda sem baixa no SAP — a contagem vai divergir da ZL0024'
                     : valor === 'nunca_contado'
                       ? 'Itens sem nenhuma contagem no Inventário Cíclico'
-                      : undefined}
+                      : valor === 'falta_inventario'
+                        ? (kpis.faltaInventario == null
+                          ? 'Itens da ZL0024 que ainda faltam contar para fechar 100% do inventário'
+                          : `Faltam ${kpis.faltaInventario} de ${kpis.baseInventario} itens da ZL0024 para fechar 100% do inventário (${(kpis.baseInventario > 0 ? ((kpis.baseInventario - kpis.faltaInventario) / kpis.baseInventario) * 100 : 0).toFixed(1).replace('.', ',')}% contado)`)
+                        : undefined}
                   className={`shrink-0 whitespace-nowrap px-2.5 py-1.5 sm:py-1 text-xs font-bold rounded-md transition cursor-pointer flex items-center gap-1 ${filtroRapido === valor ? `${ativo} text-white shadow-xs` : 'text-slate-600 dark:text-slate-300'
                     }`}
                 >
