@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../db/supabaseClient', () => ({ supabase: {} }));
 
-import { abaixoDoMinimo, aguardandoMigo, documentoComItem, situacaoPedido, type ChegadaSituacao } from './situacaoMaterial';
+import { abaixoDoMinimo, aguardandoMigo, documentoComItem, saldoPorPosicao, situacaoPedido, type ChegadaSituacao } from './situacaoMaterial';
 
 describe('situacaoPedido', () => {
   const hoje = '2026-10-26';
@@ -63,5 +63,32 @@ describe('documentoComItem', () => {
     expect(documentoComItem('1100339951', '00020')).toBe('1100339951/20');
     expect(documentoComItem('4100446757', '0')).toBe('4100446757');
     expect(documentoComItem('4100446757', null)).toBe('4100446757');
+  });
+});
+
+describe('saldoPorPosicao', () => {
+  it('saldo do depósito vai para a posição dele; posição do cadastro sem saldo fica 0', () => {
+    expect(saldoPorPosicao({
+      posicao_cadastro: '200.090200',
+      depositos: [{ deposito: '0300', saldo: 6, posicao: '200.SEGREG' }],
+    })).toEqual([{ posicao: '200.090200', saldo: 0 }, { posicao: '200.SEGREG', saldo: 6 }]);
+  });
+
+  it('soma depósitos na mesma posição e põe depósito sem posição na única do cadastro', () => {
+    expect(saldoPorPosicao({
+      posicao_cadastro: '104.130218',
+      depositos: [
+        { deposito: '0200', saldo: 4, posicao: '104.130218' },
+        { deposito: '0201', saldo: 2, posicao: null },
+        { deposito: '0300', saldo: 1, posicao: '200.SEGREG' },
+      ],
+    })).toEqual([{ posicao: '104.130218', saldo: 6 }, { posicao: '200.SEGREG', saldo: 1 }]);
+  });
+
+  it('depósito com duas posições no mesmo campo deixa as duas sem número', () => {
+    expect(saldoPorPosicao({
+      posicao_cadastro: null,
+      depositos: [{ deposito: '0200', saldo: 5, posicao: '101.0401, 101.0402' }],
+    })).toEqual([{ posicao: '101.0401', saldo: null }, { posicao: '101.0402', saldo: null }]);
   });
 });

@@ -16,10 +16,9 @@ import { AlertTriangle, Boxes, ClipboardList, Eye, EyeOff, History, Loader2, Map
 import { formatQtd } from '../../lib/format';
 import { hojeISO } from '../../lib/fichaEpi';
 import { formatDeposito } from '../../lib/almoxarifado';
-import { separarPosicoes } from '../../lib/gembaEndereco';
 import { descreverPosicao } from '../../lib/gembaLayout';
 import {
-  ROTULO_SITUACAO_PEDIDO, abaixoDoMinimo, aguardandoMigo, buscarSituacaoMaterial, documentoComItem, situacaoPedido,
+  ROTULO_SITUACAO_PEDIDO, abaixoDoMinimo, aguardandoMigo, buscarSituacaoMaterial, documentoComItem, saldoPorPosicao, situacaoPedido,
   type ChegadaSituacao, type SituacaoMaterial, type SituacaoPedido,
 } from '../../lib/situacaoMaterial';
 
@@ -115,7 +114,9 @@ export default function SituacaoMaterialResumo({ material, mostrarCabecalho = tr
 
   const hoje = hojeISO();
   const umb = dados.umb || '';
-  const posicoes = [...new Set([dados.posicao_cadastro, ...dados.depositos.map(d => d.posicao)].flatMap(p => separarPosicoes(p)))];
+  const posicoes = saldoPorPosicao(dados);
+  // Com mais de uma localização, o saldo de cada uma vai na frente dela.
+  const saldoNaPosicao = saldoVisivel && posicoes.length > 1;
   const abaixo = abaixoDoMinimo(dados);
   // RM que já virou pedido aparece no pedido; aqui fica só a que ainda espera compra.
   const rmsSemPedido = dados.rms.filter(r => r.situacao === 'sem_pedido');
@@ -192,15 +193,20 @@ export default function SituacaoMaterialResumo({ material, mostrarCabecalho = tr
         {/* Código da posição + onde fica no galpão, como no Gemba, para achar o item. */}
         {posicoes.length > 0 && (
           <ul className="mt-2 space-y-1">
-            {posicoes.map(p => {
+            {posicoes.map(({ posicao: p, saldo }) => {
               const lugar = descreverPosicao(p);
               return (
                 <li key={p} className="flex items-start gap-1.5 text-xs text-slate-600 dark:text-slate-300">
                   <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
-                  <span className="min-w-0">
+                  <span className="min-w-0 flex-1">
                     <span className="font-mono">{p}</span>
                     {lugar && <span className="block font-semibold text-slate-800 dark:text-slate-100">{lugar}</span>}
                   </span>
+                  {saldoNaPosicao && saldo !== null && (
+                    <span className={`shrink-0 font-bold tabular-nums ${saldo > 0 ? 'text-slate-800 dark:text-slate-100' : 'text-slate-500 dark:text-slate-400'}`}>
+                      {formatQtd(saldo)} <span className="font-semibold text-slate-500">{umb}</span>
+                    </span>
+                  )}
                 </li>
               );
             })}

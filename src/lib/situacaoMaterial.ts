@@ -16,6 +16,7 @@
  */
 
 import { supabase } from '../db/supabaseClient';
+import { separarPosicoes } from './gembaEndereco';
 
 export interface DepositoSituacao {
   deposito: string;
@@ -159,6 +160,32 @@ export const ROTULO_SITUACAO_RM: Record<SituacaoRm, string> = {
 /** Saldo abaixo do mínimo do Cadastro de Itens (só quando há mínimo cadastrado). */
 export function abaixoDoMinimo(s: Pick<SituacaoMaterial, 'saldo_total' | 'estoque_minimo'>): boolean {
   return s.estoque_minimo != null && s.estoque_minimo > 0 && s.saldo_total < s.estoque_minimo;
+}
+
+/**
+ * Posições do item (cadastro + ZL0024) com o saldo de cada uma. A ZL0024 traz
+ * uma posição por depósito: o saldo do depósito vai para ela. Depósito sem
+ * posição no SAP conta na posição do cadastro quando há só uma. Posição que
+ * nenhum depósito usa fica com 0; posição que divide um depósito com outra
+ * (campo com "A, B") fica `null` — o SAP não diz quanto está em cada.
+ */
+export function saldoPorPosicao(
+  s: Pick<SituacaoMaterial, 'posicao_cadastro' | 'depositos'>,
+): { posicao: string; saldo: number | null }[] {
+  const cadastro = separarPosicoes(s.posicao_cadastro);
+  const ordem = [...new Set([...cadastro, ...s.depositos.flatMap(d => separarPosicoes(d.posicao))])];
+  const saldo = new Map<string, number | null>(ordem.map(p => [p, 0]));
+  for (const d of s.depositos) {
+    let ps = separarPosicoes(d.posicao);
+    if (ps.length === 0) ps = cadastro.length === 1 ? cadastro : [];
+    if (ps.length === 1) {
+      const atual = saldo.get(ps[0]);
+      if (atual !== null) saldo.set(ps[0], (atual ?? 0) + (Number(d.saldo) || 0));
+    } else {
+      for (const p of ps) saldo.set(p, null);
+    }
+  }
+  return ordem.map(posicao => ({ posicao, saldo: saldo.get(posicao) ?? null }));
 }
 
 /** `1100339951` + `20` → `1100339951/20`; item vazio ou "0" fica de fora. */
