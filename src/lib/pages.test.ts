@@ -148,6 +148,26 @@ describe('pages.ts - Controle de Acesso', () => {
       const outro = mockUser({ roles: ['requisitante'] });
       expect(canAccessPage(outro, 'facilities')).toBe(false);
     });
+
+    it('facilities aceita liberação manual da Gestão de Acessos para quem não é o Adriano', () => {
+      const pagina = mockUser({ roles: ['requisitante'], page_access: { facilities_rotas: true } });
+      expect(canAccessPage(pagina, 'facilities_rotas')).toBe(true);
+      expect(canAccessPage(pagina, 'facilities_materiais')).toBe(false);
+
+      // Liberar o hub abre o módulo inteiro, salvo bloqueio da página
+      const hub = mockUser({ roles: ['requisitante'], page_access: { facilities: true, facilities_veiculos_leves: false } });
+      expect(canAccessPage(hub, 'facilities')).toBe(true);
+      expect(canAccessPage(hub, 'facilities_servicos')).toBe(true);
+      expect(canAccessPage(hub, 'facilities_veiculos_leves')).toBe(false);
+
+      const adrianoBloqueado = mockUser({
+        email: 'adriano.oliveira@ten.ind.br',
+        roles: ['visualizador'],
+        page_access: { facilities_rotas: false },
+      });
+      expect(canAccessPage(adrianoBloqueado, 'facilities_rotas')).toBe(false);
+      expect(canAccessPage(adrianoBloqueado, 'facilities_materiais')).toBe(true);
+    });
   });
 
   describe('canAccessFormGroup - Subpermissões de Formulários', () => {

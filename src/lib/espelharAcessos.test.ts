@@ -43,11 +43,14 @@ describe('espelharPageAccess', () => {
     expect(restantes).toContain(ronda);
     const observacao = 'Formulário › Observação Comportamental';
     expect(restantes).toContain(observacao);
-    expect(restantes.every(l => [isp, ronda, observacao].includes(l) || /^(FACILITIES|RH) ›/.test(l))).toBe(true);
+    expect(restantes.every(l => [isp, ronda, observacao].includes(l))).toBe(true);
     expect(pa.form_ssma_oc).toBeUndefined();
     expect(pa.form_ssma_ronda).toBeUndefined();
     expect(pa.form_ssma_isp).toBeUndefined();
-    expect(Object.keys(pa).some(k => k.startsWith('facilities'))).toBe(false);
+    // Facilities aceita liberação manual: o espelho leva o módulo junto (o hub
+    // liberado já abre as páginas, então só ele vira override).
+    expect(pa.facilities).toBe(true);
+    expect(restantes.some(l => l.startsWith('FACILITIES ›'))).toBe(false);
   });
 
   it('copia flags de tela fora da lista de páginas', () => {

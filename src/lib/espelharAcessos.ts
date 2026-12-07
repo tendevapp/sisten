@@ -107,9 +107,10 @@ export function resumoEspelhamento(origem: Profile, destino: Profile): { ganha: 
 }
 
 /**
- * Itens que continuam diferentes depois de espelhar. Acontece com módulos
- * travados por pessoa ou setor (Facilities, RH), que não aceitam liberação
- * manual — o destino não ganha esse acesso mesmo que a origem tenha.
+ * Itens que continuam diferentes depois de espelhar. Acontece com itens
+ * travados por pessoa ou setor (ex.: formulários exclusivos da Segurança),
+ * que não aceitam liberação manual — o destino não ganha esse acesso mesmo
+ * que a origem tenha.
  */
 export function itensNaoEspelhados(origem: Profile, destinoNovo: Profile): string[] {
   return itensEditaveis()

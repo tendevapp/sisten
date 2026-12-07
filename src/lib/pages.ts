@@ -1092,12 +1092,15 @@ export function canAccessPage(user: Profile, pageId: string): boolean {
     return user.page_access?.rh === true;
   }
 
-  // Módulo Facilities: restrito estritamente a Administradores e ao Adriano
+  // Módulo Facilities: administradores e o Adriano por padrão. O admin libera
+  // ou bloqueia página a página pela Gestão de Acessos — também para outras
+  // pessoas: liberar o hub `facilities` abre o módulo inteiro, salvo bloqueio
+  // da página (espelha public.pode_gerir_facilities no banco).
   if (def.group === 'FACILITIES' || pageId.startsWith('facilities')) {
-    if (!isUserAdriano(user)) return false;
     const override = user.page_access?.[pageId];
     if (override !== undefined) return override;
-    return true;
+    if (isUserAdriano(user)) return true;
+    return user.page_access?.facilities === true;
   }
 
   // Módulo Financeiro: além dos papéis já configurados por página (comprador,
