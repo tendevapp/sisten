@@ -19,7 +19,7 @@
 
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, ArrowLeft, BarChart3, Camera, Check, ChevronRight, ClipboardList, CloudOff, Download, Eye, FileText,
+  AlertTriangle, ArrowLeft, BarChart3, Camera, Check, ChevronRight, CircleDashed, ClipboardList, CloudOff, Download, Eye, FileText,
   Image as ImageIcon, ListOrdered, Loader2, Map as IconeMapa, MapPin, Plus, RefreshCw, RotateCcw, Route, Search, ShieldCheck, Trash2, Upload, X,
 } from 'lucide-react';
 import Modal, { ModalBody, ModalFooter, ModalHeader } from '../../components/ui/Modal';
@@ -171,7 +171,8 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
   // Link da notificação: `#/formularios/almoxarifado-inventario?id=…` — o id vem
   // depois do `#` (antes lia só `location.search` e o inventário nunca abria).
   const [abertoId, setAbertoId] = useState<string | null>(() => idInventarioDaRota());
-  const [novo, setNovo] = useState<{ inventario?: InventarioRow } | null>(null);
+  // `soFaltam`: veio do "Ver os que faltam" da cobertura — abre já nos nunca contados, todos os depósitos.
+  const [novo, setNovo] = useState<{ inventario?: InventarioRow; soFaltam?: boolean } | null>(null);
   const [busca, setBusca] = useState('');
   const [importando, setImportando] = useState(false);
   // Inventários importados da planilha: TODOS, com a linha de origem de cada
@@ -447,6 +448,7 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
       giro={giro}
       historico={historico}
       inventario={novo.inventario}
+      iniciarNosQueFaltam={novo.soFaltam}
       onClose={() => setNovo(null)}
       onSalvo={async (id) => {
         setNovo(null);
@@ -548,7 +550,12 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
         />
       </div>
 
-      <PainelCobertura cobertura={cobertura} coberturaSisten={coberturaSisten} carregando={loading && estoque.length === 0} />
+      <PainelCobertura
+        cobertura={cobertura}
+        coberturaSisten={coberturaSisten}
+        carregando={loading && estoque.length === 0}
+        onVerFaltam={loading ? undefined : () => setNovo({ soFaltam: true })}
+      />
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1 basis-60">
@@ -719,12 +726,16 @@ function Indicador({ rotulo, valor, destaque, critico, onClick, dica, ativo, aca
 }
 
 /** Quanto do almoxarifado (materiais da ZL0024) já foi contado ao menos uma vez. */
-function PainelCobertura({ cobertura, coberturaSisten, carregando, rotulo = 'Cobertura do almoxarifado' }: {
+function PainelCobertura({ cobertura, coberturaSisten, carregando, rotulo = 'Cobertura do almoxarifado', onVerFaltam, verFaltamAtivo }: {
   cobertura: CoberturaInventario;
   /** Só contagem do SISTEN; quando vem, o painel mostra as duas (total = SISTEN + planilha). */
   coberturaSisten?: CoberturaInventario;
   carregando?: boolean;
   rotulo?: string;
+  /** Lista os itens que faltam (nunca contados). */
+  onVerFaltam?: () => void;
+  /** A lista já está filtrada nos que faltam: o link vira "limpar". */
+  verFaltamAtivo?: boolean;
 }) {
   const faltam = cobertura.total - cobertura.inventariados;
   return (
@@ -736,6 +747,20 @@ function PainelCobertura({ cobertura, coberturaSisten, carregando, rotulo = 'Cob
         ) : (
           <span className="text-[11px] font-semibold tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
             {cobertura.inventariados} de {cobertura.total} item(ns) inventariado(s) · faltam {faltam}
+            {onVerFaltam && (faltam > 0 || verFaltamAtivo) && (
+              <>
+                {' · '}
+                <button
+                  type="button"
+                  onClick={onVerFaltam}
+                  aria-pressed={verFaltamAtivo}
+                  className="font-bold underline cursor-pointer"
+                  style={{ color: 'var(--brand)' }}
+                >
+                  {verFaltamAtivo ? 'Mostrar todos' : `Ver os ${faltam} que faltam`}
+                </button>
+              </>
+            )}
           </span>
         )}
       </div>
@@ -873,8 +898,10 @@ const COR_CLASSE: Record<ClasseCurva, string> = {
 };
 
 function ModalSelecaoItens({
-  user, estoque, giro, historico, inventario, onClose, onSalvo,
+  user, estoque, giro, historico, inventario, iniciarNosQueFaltam, onClose, onSalvo,
 }: {
+  /** Abre filtrado nos itens que faltam (nunca contados), em todos os depósitos — mesmo número do painel de cobertura. */
+  iniciarNosQueFaltam?: boolean;
   user: Profile;
   estoque: EstoqueItem[];
   giro: EstoqueGiro[];
@@ -890,11 +917,13 @@ function ModalSelecaoItens({
   const [data, setData] = useState(hojeISO());
   const [conferente, setConferente] = useState('');
   const [observacao, setObservacao] = useState('');
-  const [depositos, setDepositos] = useState<string[]>(pref.depositos);
+  const [depositos, setDepositos] = useState<string[]>(iniciarNosQueFaltam ? [] : pref.depositos);
   const [criterio, setCriterio] = useState<CriterioCurva>(giro.length > 0 ? pref.criterio : 'valor');
   const [texto, setTexto] = useState('');
   const [soClasseA, setSoClasseA] = useState(false);
   const [soDivergentes, setSoDivergentes] = useState(false);
+  // Nunca contado = sem contagem em inventário nenhum, do SISTEN ou da planilha importada (o mesmo da cobertura).
+  const [soNuncaContados, setSoNuncaContados] = useState(!!iniciarNosQueFaltam);
   const hoje = hojeISO();
   const [marcados, setMarcados] = useState<Map<string, CandidatoInventario>>(new Map());
   const [salvando, setSalvando] = useState(false);
@@ -929,14 +958,30 @@ function ModalSelecaoItens({
     return candidatos.filter((c) => {
       if (soClasseA && c.classe !== 'A') return false;
       if (soDivergentes && !historico.get(c.chave)?.jaDivergiu) return false;
+      if (soNuncaContados && historico.has(c.chave)) return false;
       if (termos.length === 0) return true;
       const alvo = semAcento(`${c.material} ${c.descricao}`);
       return termos.every((t) => alvo.includes(t));
     });
-  }, [candidatos, texto, soClasseA, soDivergentes, historico]);
+  }, [candidatos, texto, soClasseA, soDivergentes, soNuncaContados, historico]);
 
   const qtdClasseA = candidatos.filter((c) => c.classe === 'A').length;
   const qtdDivergentesAnteriores = candidatos.filter((c) => historico.get(c.chave)?.jaDivergiu).length;
+  const qtdNuncaContados = candidatos.filter((c) => !historico.has(c.chave)).length;
+
+  // Por depósito, quantos materiais com saldo nele nunca foram contados — para escolher o depósito a atacar.
+  const nuncaContadosPorDeposito = useMemo(() => {
+    const porDep = new Map<string, Set<string>>();
+    estoque.forEach((e) => {
+      if (!e.material || !e.deposito) return;
+      const dep = String(e.deposito).trim().padStart(4, '0');
+      const chave = chaveMaterial(String(e.material));
+      if (historico.has(chave) || jaNoInventario.has(chave)) return;
+      if (!porDep.has(dep)) porDep.set(dep, new Set());
+      porDep.get(dep)!.add(chave);
+    });
+    return new Map([...porDep].map(([d, s]) => [d, s.size]));
+  }, [estoque, historico, jaNoInventario]);
   const coberturaSelecao = useMemo(() => coberturaInventario(estoque, historico, depositos), [estoque, historico, depositos]);
 
   const alternar = (c: CandidatoInventario) => {
@@ -1061,18 +1106,21 @@ function ModalSelecaoItens({
           <div className="flex flex-wrap gap-1.5">
             {depositosDisponiveis.map((d) => {
               const ativo = depositos.includes(d);
+              const nunca = nuncaContadosPorDeposito.get(d) ?? 0;
               return (
                 <button
                   key={d}
                   type="button"
                   onClick={() => alternarDeposito(d)}
-                  title={formatDeposito(d)}
+                  aria-pressed={ativo}
+                  title={soNuncaContados ? `${formatDeposito(d)} · ${nunca} nunca contado(s)` : formatDeposito(d)}
                   className="rounded-full border px-2.5 py-1 text-[11px] font-bold"
                   style={ativo
                     ? { background: 'var(--brand)', borderColor: 'var(--brand)', color: 'white' }
                     : { borderColor: 'var(--hairline)', color: 'var(--ink-secondary)' }}
                 >
                   {formatDeposito(d)}
+                  {soNuncaContados && <span className="ml-1 tabular-nums opacity-80">· {nunca}</span>}
                 </button>
               );
             })}
@@ -1110,7 +1158,20 @@ function ModalSelecaoItens({
           </label>
           <button
             type="button"
-            onClick={() => setSoDivergentes((v) => !v)}
+            onClick={() => { setSoNuncaContados((v) => !v); setSoDivergentes(false); }}
+            disabled={qtdNuncaContados === 0 && !soNuncaContados}
+            aria-pressed={soNuncaContados}
+            title="Itens sem contagem em nenhum inventário (SISTEN ou planilha importada)"
+            className={btnSec}
+            style={soNuncaContados
+              ? { borderColor: 'var(--brand)', background: 'var(--brand)', color: 'white' }
+              : { borderColor: 'var(--brand)', color: 'var(--brand)' }}
+          >
+            <CircleDashed className="h-3.5 w-3.5" /> Nunca contados ({qtdNuncaContados})
+          </button>
+          <button
+            type="button"
+            onClick={() => { setSoDivergentes((v) => !v); setSoNuncaContados(false); }}
             disabled={qtdDivergentesAnteriores === 0 && !soDivergentes}
             aria-pressed={soDivergentes}
             title="Itens que terminaram divergentes em inventário anterior"
@@ -1126,6 +1187,8 @@ function ModalSelecaoItens({
         <PainelCobertura
           cobertura={coberturaSelecao}
           rotulo={depositos.length > 0 ? `Cobertura dos depósitos ${depositos.join(', ')}` : 'Cobertura do almoxarifado'}
+          onVerFaltam={() => { setSoNuncaContados((v) => !v); setSoDivergentes(false); }}
+          verFaltamAtivo={soNuncaContados}
         />
 
         <div className="relative">
