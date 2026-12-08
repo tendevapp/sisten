@@ -11,8 +11,11 @@
  */
 
 import { supabase } from '../db/supabaseClient';
+import { consultarCnpj } from './cnpjLookup';
+import { ehRespostaOffline } from './offline/configFormularios';
 import {
   limparPlanoDesenvolvimento,
+  type ClasseFornecedor,
   type DecisaoFrm,
   type ItemOcorrencia,
   type ItemPlanoDesenvolvimento,
@@ -322,4 +325,246 @@ export async function carregarPainel(
     por_categoria: l.por_categoria || {},
     por_tipo: l.por_tipo || {},
   })) as LinhaPainel[];
+}
+
+// ---------------------------------------------------------------------------
+// Ficha do fornecedor: o que foi comprado e o nome fantasia
+// ---------------------------------------------------------------------------
+
+/** Item de PO do fornecedor (linha da ZL0132), com a RM que o originou. */
+export interface ItemCompradoFornecedor {
+  nro_pedido: string;
+  item: string | null;
+  rm: string | null;
+  data_pedido: string | null;
+  material: string | null;
+  descricao: string | null;
+  qtd: number | null;
+  unidade: string | null;
+  valor: number;
+  dt_remessa: string | null;
+  data_migo: string | null;
+  requisitante: string | null;
+  servico: boolean;
+}
+
+/** Itens comprados no período pela data do PO; o servidor limita a 500. */
+export async function listarItensFornecedor(
+  fornecedorCodigo: string,
+  inicio: string,
+  fim: string,
+): Promise<ItemCompradoFornecedor[]> {
+  const { data, error } = await rpc('sup_aval_itens_fornecedor', {
+    p_fornecedor_codigo: fornecedorCodigo,
+    p_inicio: inicio,
+    p_fim: fim,
+  });
+  if (error) throw new Error(error.message);
+  return ((data || []) as any[]).map(l => ({
+    ...l,
+    qtd: l.qtd == null ? null : Number(l.qtd),
+    valor: Number(l.valor) || 0,
+    servico: !!l.servico,
+  }));
+}
+
+/** Nome fantasia do cadastro de contatos de fornecedores (por código SAP ou CNPJ). */
+export async function buscarNomeFantasia(fornecedorCodigo: string | null, cnpj: string | null): Promise<string | null> {
+  if (!fornecedorCodigo && !cnpj) return null;
+  const { data, error } = await rpc('sup_aval_nome_fantasia', {
+    p_fornecedor_codigo: fornecedorCodigo || null,
+    p_cnpj: cnpj || null,
+  });
+  if (error) return null;
+  return typeof data === 'string' && data.trim() ? data.trim() : null;
+}
+
+const CHAVE_CACHE_FANTASIA = 'sisten:fantasia-receita';
+const VALIDADE_CACHE_FANTASIA = 30 * 24 * 3600 * 1000;
+
+function lerCacheFantasia(): Record<string, { nome: string; em: number }> {
+  try { return JSON.parse(localStorage.getItem(CHAVE_CACHE_FANTASIA) || '{}') || {}; } catch { return {}; }
+}
+
+/**
+ * Nome fantasia para a ficha: primeiro o cadastro de contatos; sem ele, a base
+ * da Receita pelo CNPJ (Edge Function `consultar-cnpj`). Só 1 em cada 7
+ * fornecedores tem fantasia no cadastro. A resposta da Receita (inclusive "sem
+ * fantasia") fica 30 dias no aparelho para não repetir a consulta a cada ficha.
+ */
+export async function nomeFantasiaFornecedor(
+  fornecedorCodigo: string | null,
+  cnpj: string | null,
+): Promise<{ nome: string; fonte: 'cadastro' | 'receita' } | null> {
+  const doCadastro = await buscarNomeFantasia(fornecedorCodigo, cnpj);
+  if (doCadastro) return { nome: doCadastro, fonte: 'cadastro' };
+
+  const digitos = (cnpj || '').replace(/\D/g, '');
+  if (digitos.length !== 14) return null;
+  const cache = lerCacheFantasia();
+  const guardado = cache[digitos];
+  if (guardado && Date.now() - guardado.em < VALIDADE_CACHE_FANTASIA) {
+    return guardado.nome ? { nome: guardado.nome, fonte: 'receita' } : null;
+  }
+  try {
+    const info = await consultarCnpj(digitos);
+    const nome = (info.nomeFantasia || '').trim();
+    try {
+      localStorage.setItem(CHAVE_CACHE_FANTASIA, JSON.stringify({ ...lerCacheFantasia(), [digitos]: { nome, em: Date.now() } }));
+    } catch { /* armazenamento cheio: só não guarda */ }
+    return nome ? { nome, fonte: 'receita' } : null;
+  } catch {
+    return null; // sem rede ou Receita fora: a ficha segue sem fantasia
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Indicar avaliador: o comprador pede a alguém (@) que responda o FRM
+// ---------------------------------------------------------------------------
+
+export type StatusIndicacao = 'pendente' | 'respondida' | 'cancelada';
+
+export interface IndicacaoAvaliacao {
+  id: string;
+  tipo: TipoAvaliacaoFrm;
+  fornecedor_codigo: string | null;
+  fornecedor_nome: string;
+  fornecedor_cnpj: string | null;
+  periodo_meses: number;
+  avaliador_id: string;
+  avaliador_nome: string | null;
+  mensagem: string | null;
+  status: StatusIndicacao;
+  frm_id: string | null;
+  indicado_por: string | null;
+  indicado_por_nome: string | null;
+  created_at: string;
+  respondida_em: string | null;
+}
+
+/** Item comprado mostrado ao avaliador: sem valores. */
+export interface ItemIndicacao {
+  nro_pedido: string;
+  rm: string | null;
+  data_pedido: string | null;
+  material: string | null;
+  descricao: string | null;
+  qtd: number | null;
+  unidade: string | null;
+  requisitante: string | null;
+  servico: boolean;
+  data_migo: string | null;
+}
+
+const tabInd = () => (supabase.from as any)('sup_aval_indicacoes');
+
+/** Cria um pedido por avaliador; devolve quantos eram novos (os já abertos só ganham o recado). */
+export async function indicarAvaliadores(args: {
+  fornecedor: FornecedorOpcao;
+  tipo: TipoAvaliacaoFrm;
+  periodoMeses: number;
+  avaliadores: string[];
+  mensagem?: string;
+}): Promise<number> {
+  const { data, error } = await rpc('sup_aval_indicar_avaliador', {
+    p_fornecedor_codigo: args.fornecedor.fornecedor_codigo,
+    p_fornecedor_nome: args.fornecedor.fornecedor_nome,
+    p_fornecedor_cnpj: args.fornecedor.cnpj,
+    p_tipo: args.tipo,
+    p_periodo_meses: args.periodoMeses,
+    p_avaliadores: args.avaliadores,
+    p_mensagem: args.mensagem?.trim() || null,
+  });
+  if (error) throw new Error(error.message);
+  return Number(data) || 0;
+}
+
+export async function cancelarIndicacao(id: string): Promise<void> {
+  const { error } = await rpc('sup_aval_cancelar_indicacao', { p_id: id });
+  if (error) throw new Error(error.message);
+}
+
+/** Pedidos de um fornecedor (visão do comprador) ou do avaliador logado. */
+export async function listarIndicacoes(filtro: {
+  fornecedorCodigo?: string | null;
+  fornecedorNome?: string | null;
+  avaliadorId?: string;
+  status?: StatusIndicacao[];
+}): Promise<IndicacaoAvaliacao[]> {
+  let q = tabInd().select('*').order('created_at', { ascending: false }).limit(200);
+  if (filtro.fornecedorCodigo) q = q.eq('fornecedor_codigo', filtro.fornecedorCodigo);
+  else if (filtro.fornecedorNome) q = q.eq('fornecedor_nome', filtro.fornecedorNome);
+  if (filtro.avaliadorId) q = q.eq('avaliador_id', filtro.avaliadorId);
+  if (filtro.status?.length) q = q.in('status', filtro.status);
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  return (data || []) as IndicacaoAvaliacao[];
+}
+
+export async function listarItensIndicacao(indicacaoId: string): Promise<ItemIndicacao[]> {
+  const { data, error } = await rpc('sup_aval_indicacao_itens', { p_indicacao_id: indicacaoId });
+  if (error) throw new Error(error.message);
+  return ((data || []) as any[]).map(l => ({ ...l, qtd: l.qtd == null ? null : Number(l.qtd), servico: !!l.servico }));
+}
+
+/**
+ * O avaliador indicado grava o FRM pela RPC (ele nem sempre é comprador, e a
+ * RPC confere o pedido). Na fila offline a resposta volta sem código.
+ */
+export async function responderIndicacao(
+  indicacaoId: string,
+  dados: Record<string, unknown>,
+): Promise<{ frm_id: string | null; codigo: string | null; offline: boolean }> {
+  const { data, error } = await rpc('sup_aval_responder_indicacao', { p_indicacao_id: indicacaoId, p_dados: dados });
+  if (error) throw new Error(error.message);
+  const r = (data || {}) as { frm_id?: string | null; codigo?: string | null };
+  return { frm_id: r.frm_id ?? null, codigo: r.codigo ?? null, offline: ehRespostaOffline(data) };
+}
+
+// ---------------------------------------------------------------------------
+// Tipo do fornecedor A / B / C
+// ---------------------------------------------------------------------------
+
+export interface ClasseFornecedorInfo {
+  fornecedor_codigo: string;
+  /** O que vale: manual quando o comprador fixou, senão o automático. */
+  classe: ClasseFornecedor;
+  classe_auto: ClasseFornecedor | null;
+  classe_manual: ClasseFornecedor | null;
+  motivo_manual: string | null;
+  itens_a: number;
+  itens_b: number;
+  itens_c: number;
+  exemplo_a: string | null;
+}
+
+/** Tipo de cada fornecedor com compra no período (ou tipo fixado à mão), por código SAP. */
+export async function carregarClasses(inicio: string, fim: string): Promise<Map<string, ClasseFornecedorInfo>> {
+  const { data, error } = await rpc('sup_aval_classes', { p_inicio: inicio, p_fim: fim });
+  if (error) throw new Error(error.message);
+  const mapa = new Map<string, ClasseFornecedorInfo>();
+  for (const l of (data || []) as any[]) {
+    if (!l.fornecedor_codigo || !l.classe) continue;
+    mapa.set(l.fornecedor_codigo, {
+      ...l,
+      itens_a: Number(l.itens_a) || 0,
+      itens_b: Number(l.itens_b) || 0,
+      itens_c: Number(l.itens_c) || 0,
+    });
+  }
+  return mapa;
+}
+
+/** Fixa o tipo do fornecedor; `classe` nulo volta ao automático. */
+export async function definirClasseFornecedor(
+  fornecedorCodigo: string,
+  classe: ClasseFornecedor | null,
+  motivo?: string,
+): Promise<void> {
+  const { error } = await rpc('sup_aval_definir_classe', {
+    p_fornecedor_codigo: fornecedorCodigo,
+    p_classe: classe,
+    p_motivo: motivo?.trim() || null,
+  });
+  if (error) throw new Error(error.message);
 }

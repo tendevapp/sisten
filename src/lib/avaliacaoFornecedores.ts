@@ -344,6 +344,48 @@ export const META_FRM: Record<TipoAvaliacaoFrm, MetaFrm> = {
   },
 };
 
+// ---------------------------------------------------------------------------
+// Tipo do fornecedor A / B / C (procedimento de classificação de fornecedores)
+// ---------------------------------------------------------------------------
+
+export type ClasseFornecedor = 'A' | 'B' | 'C';
+
+export interface MetaClasseFornecedor {
+  rotulo: string;
+  resumo: string;
+  descricao: string;
+  cor: string;
+}
+
+/**
+ * O tipo de cada fornecedor sai do banco (`sup_aval_classes`): cada item de PO
+ * é classificado pela descrição e pela classe de avaliação SAP, e o
+ * fornecedor fica com o mais crítico do período (A > B > C). O comprador pode
+ * fixar o tipo à mão.
+ */
+export const CLASSES_FORNECEDOR: Record<ClasseFornecedor, MetaClasseFornecedor> = {
+  A: {
+    rotulo: 'Tipo A',
+    resumo: 'Estruturais',
+    descricao: 'Materiais estruturais aplicados na torre: chapas de aço, door frame, eletrocalhas, escadas, flange, internos elétricos, mecânicos e soldáveis, lona, olhais, placa de identificação e tintas.',
+    cor: '#dc2626',
+  },
+  B: {
+    rotulo: 'Tipo B',
+    resumo: 'Consumíveis de suporte',
+    descricao: 'Consumíveis da produção que não ficam na torre e itens de segurança: discos e lixas, rebolo, arames e fluxo, EPI, eletrodo, peças de reposição de máquinas, medidores, luminárias, cintas e cordas, içamento.',
+    cor: '#d97706',
+  },
+  C: {
+    rotulo: 'Tipo C',
+    resumo: 'Improdutivos',
+    descricao: 'Sem ligação com o processo fabril: administrativo (papel, caneta), serviços gerais (alimentação e limpeza) e ambulatório (medicações).',
+    cor: '#64748b',
+  },
+};
+
+export const ORDEM_CLASSES: ClasseFornecedor[] = ['A', 'B', 'C'];
+
 export interface ItemPlanoDesenvolvimento {
   id: string;
   desvio: string;

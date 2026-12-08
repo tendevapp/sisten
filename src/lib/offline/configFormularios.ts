@@ -271,6 +271,13 @@ const RPCS: Record<string, ConfigRpc> = {
     respostaProvisoria: args => ({ concluidas: (args?.p_ids || []).length, [MARCA_OFFLINE]: true }),
   },
 
+  // Ava. Fornecedor: avaliador indicado responde o FRM. Idempotente (pedido já
+  // respondido devolve o FRM gravado), então o reenvio da fila não duplica.
+  sup_aval_responder_indicacao: {
+    rotulo: 'Avaliação de fornecedor (pedido de avaliação)',
+    respostaProvisoria: () => ({ frm_id: null, codigo: null, [MARCA_OFFLINE]: true }),
+  },
+
   alm_req_balcao_salvar: {
     rotulo: 'Requisição no balcão',
     resumo: args => campos('colaborador_nome', 'aplicacao', 'aplicacao_pep')(args?.p_req || {}),

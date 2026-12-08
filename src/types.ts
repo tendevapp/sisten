@@ -56,6 +56,9 @@ export interface Profile {
   // solicitação em Approvals — admin e coordenador_suprimentos continuam
   // aprovando tudo independente desta lista.
   aprovador_setores?: string[];
+  // Pedidos de avaliação de fornecedor (Ava. Fornecedor › Indicar avaliador)
+  // ainda sem resposta. Mantido por trigger no banco; > 0 abre Pendências.
+  sup_aval_indicacoes_pendentes?: number;
   // Marca se este usuário deve ser notificado de novas solicitações de
   // Cadastro SAP, definido no mesmo modal de "Aprovador". Aditivo: soma com
   // a notificação automática por role (coordenador_suprimentos/comprador),

@@ -1122,10 +1122,12 @@ export function canAccessPage(user: Profile, pageId: string): boolean {
   }
 
   // Pendências: quem tem pendência a tratar — o Almoxarifado (baixa das
-  // retiradas sem saldo), os aprovadores de setor e quem vê o Processamento de NF.
+  // retiradas sem saldo), os aprovadores de setor, quem vê o Processamento de NF
+  // e quem foi indicado para avaliar um fornecedor (Ava. Fornecedor).
   if (pageId === 'geral_pendencias' && (
     isUserSetorAlmoxarifado(user)
     || (user.aprovador_setores?.length ?? 0) > 0
+    || (user.sup_aval_indicacoes_pendentes ?? 0) > 0
     || canAccessPage(user, 'sup_pendencias_processamento')
     || canAccessPage(user, 'alm_contingencias'))) {
     return true;

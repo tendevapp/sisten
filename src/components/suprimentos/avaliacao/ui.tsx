@@ -9,7 +9,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Building2, Loader2, Search, Star, X } from 'lucide-react';
 import { buscarFornecedores, type FornecedorOpcao } from '../../../lib/avaliacaoFornecedoresApi';
-import { ROTULO_ESTRELAS } from '../../../lib/avaliacaoFornecedores';
+import {
+  CLASSES_FORNECEDOR, ORDEM_CLASSES, ROTULO_ESTRELAS, type ClasseFornecedor,
+} from '../../../lib/avaliacaoFornecedores';
+import type { ClasseFornecedorInfo } from '../../../lib/avaliacaoFornecedoresApi';
 
 export const inputCls =
   'w-full rounded-lg border py-2 px-3 text-sm focus:outline-2 focus:outline-offset-1 ' +
@@ -257,4 +260,64 @@ export function BarraPct({ valor, cor }: { valor: number | null; cor: string }) 
       <span className="block h-full rounded-full transition-all" style={{ width: `${pct}%`, background: cor }} />
     </span>
   );
+}
+
+// ---------------------------------------------------------------------------
+// Tipo do fornecedor A / B / C
+// ---------------------------------------------------------------------------
+
+/** Selo "A", "B" ou "C"; o título explica de onde veio. */
+export function TagClasse({ info, compacto }: { info?: ClasseFornecedorInfo | null; compacto?: boolean }) {
+  if (!info) return null;
+  const m = CLASSES_FORNECEDOR[info.classe];
+  const origem = info.classe_manual
+    ? `fixado à mão${info.motivo_manual ? ` — ${info.motivo_manual}` : ''}`
+    : info.classe === 'A' && info.exemplo_a
+      ? `automático — ex.: ${info.exemplo_a}`
+      : 'automático, pelos itens comprados';
+  return (
+    <span
+      title={`${m.rotulo} · ${m.resumo} (${origem})`}
+      className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-black leading-none whitespace-nowrap"
+      style={{ color: '#fff', background: m.cor }}
+    >
+      {compacto ? info.classe : `${m.rotulo}`}
+      {info.classe_manual && <span aria-hidden className="opacity-80">*</span>}
+    </span>
+  );
+}
+
+export type FiltroClasseValor = 'TODOS' | ClasseFornecedor;
+
+/** Chips "Tipo: Todos · A · B · C" com a contagem de cada um. */
+export function FiltroClasse({
+  valor, onChange, contagem,
+}: { valor: FiltroClasseValor; onChange: (v: FiltroClasseValor) => void; contagem: Record<ClasseFornecedor, number> }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filtrar por tipo de fornecedor">
+      <span className="text-[11px] font-bold uppercase tracking-wide" style={{ color: 'var(--ink-muted)' }}>Tipo</span>
+      <Chip compacto ativo={valor === 'TODOS'} onClick={() => onChange('TODOS')}>Todos</Chip>
+      {ORDEM_CLASSES.map(c => (
+        <Chip key={c} compacto cor={CLASSES_FORNECEDOR[c].cor} ativo={valor === c} onClick={() => onChange(valor === c ? 'TODOS' : c)}
+          title={CLASSES_FORNECEDOR[c].descricao}>
+          {c} · {CLASSES_FORNECEDOR[c].resumo} ({contagem[c] || 0})
+        </Chip>
+      ))}
+    </div>
+  );
+}
+
+/** Conta os tipos de uma lista de códigos SAP. */
+export function contarClasses(codigos: (string | null | undefined)[], classes: Map<string, ClasseFornecedorInfo>): Record<ClasseFornecedor, number> {
+  const out: Record<ClasseFornecedor, number> = { A: 0, B: 0, C: 0 };
+  for (const c of codigos) {
+    const k = c ? classes.get(c)?.classe : undefined;
+    if (k) out[k] += 1;
+  }
+  return out;
+}
+
+export function passaFiltroClasse(codigo: string | null | undefined, filtro: FiltroClasseValor, classes: Map<string, ClasseFornecedorInfo>): boolean {
+  if (filtro === 'TODOS') return true;
+  return !!codigo && classes.get(codigo)?.classe === filtro;
 }

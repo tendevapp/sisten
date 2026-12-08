@@ -15,13 +15,17 @@
  *    — a tela que antes era Suprimentos › Pendências de Processamento.
  *  - Contingências: elos quebrados entre a saída física do almoxarifado e o
  *    SAP (feature flag `alm_contingencias`) — components/almoxarifado/PainelContingencias.
+ *  - Ava. Fornecedor: fornecedores que um comprador pediu ao usuário para
+ *    avaliar (Indicar avaliador) — lista do que foi comprado, sem valores, e o
+ *    questionário FRM.SUP-0005/0003. Aba sempre visível; quem tem pedido
+ *    aberto também ganha acesso à página (contagem no perfil).
  *
  * `?aba=` abre a aba direto (notificações e o endereço antigo usam).
  * Pendência nova de outro módulo entra como mais uma aba aqui.
  */
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { AlertOctagon, ArrowRight, CheckCircle2, Landmark, LayoutGrid, ListChecks, ListTodo, PackageCheck, PackageOpen, ReceiptText, RefreshCw, Truck, X, XCircle } from 'lucide-react';
+import { AlertOctagon, ArrowRight, Award, CheckCircle2, Landmark, LayoutGrid, ListChecks, ListTodo, PackageCheck, PackageOpen, ReceiptText, RefreshCw, Truck, X, XCircle } from 'lucide-react';
 import type { Profile } from '../types';
 import { useToast } from '../components/ui/Toast';
 import Modal, { ModalBody, ModalFooter, ModalHeader } from '../components/ui/Modal';
@@ -38,6 +42,7 @@ import { canAccessPage } from '../lib/pages';
 import { contarNotasAguardando } from '../lib/supPendenciasApi';
 import PendenciasProcessamento from './PendenciasProcessamento';
 import PainelContingencias from '../components/almoxarifado/PainelContingencias';
+import PendenciasAvaliacaoFornecedor from '../components/suprimentos/avaliacao/PendenciasAvaliacaoFornecedor';
 import { verificarContingencias } from '../lib/contingenciasAlmoxApi';
 import {
   FiltroSaldo, LegendaZl0024, SaldoChip, contarProntidao, useProntidaoSaldo, type FiltroProntidao,
@@ -52,7 +57,7 @@ interface Props {
   onNavigate: (path: string) => void;
 }
 
-type Aba = 'retiradas' | 'processamento' | 'contingencias';
+type Aba = 'retiradas' | 'processamento' | 'contingencias' | 'avaliacao-fornecedor';
 
 /** Visão do bloco de baixa: um cartão por retirada ou agrupado pelo PO que falta a NF. */
 type VisaoBaixa = 'retirada' | 'po';
@@ -66,7 +71,7 @@ const ehAprovadorDeSetor = (user: Profile) => user.roles.includes('admin') || (u
 
 function abaDaRota(): Aba | null {
   const aba = new URLSearchParams(window.location.hash.split('?')[1] || '').get('aba');
-  return aba === 'retiradas' || aba === 'processamento' || aba === 'contingencias' ? aba : null;
+  return aba === 'retiradas' || aba === 'processamento' || aba === 'contingencias' || aba === 'avaliacao-fornecedor' ? aba : null;
 }
 
 export default function Pendencias({ user, onNavigate, abaInicial }: Props & { abaInicial?: Aba }) {
@@ -76,6 +81,8 @@ export default function Pendencias({ user, onNavigate, abaInicial }: Props & { a
     if (podeDarBaixaRetirada(user) || ehAprovadorDeSetor(user)) lista.push({ id: 'retiradas', rotulo: 'Retiradas sem saldo', icone: PackageOpen });
     if (canAccessPage(user, 'sup_pendencias_processamento')) lista.push({ id: 'processamento', rotulo: 'Processamento de NF', icone: ReceiptText });
     if (canAccessPage(user, 'alm_contingencias')) lista.push({ id: 'contingencias', rotulo: 'Contingências', icone: AlertOctagon });
+    // Sempre visível: quem não tem pedido de avaliação vê a aba vazia.
+    lista.push({ id: 'avaliacao-fornecedor', rotulo: 'Ava. Fornecedor', icone: Award });
     return lista;
   }, [user]);
   const [aba, setAba] = useState<Aba | undefined>(() => {
@@ -85,6 +92,7 @@ export default function Pendencias({ user, onNavigate, abaInicial }: Props & { a
   const [notasAguardando, setNotasAguardando] = useState(0);
   // Críticas + altas em aberto — selo da aba (a própria aba atualiza ao verificar).
   const [contingenciasAbertas, setContingenciasAbertas] = useState(0);
+  const [avaliacoesPendentes, setAvaliacoesPendentes] = useState(user.sup_aval_indicacoes_pendentes ?? 0);
 
   useEffect(() => {
     if (!abas.some(a => a.id === 'contingencias')) return;
@@ -140,6 +148,9 @@ export default function Pendencias({ user, onNavigate, abaInicial }: Props & { a
               {a.id === 'contingencias' && contingenciasAbertas > 0 && (
                 <span className="rounded-full bg-rose-600 px-1.5 text-[10px] text-white">{contingenciasAbertas}</span>
               )}
+              {a.id === 'avaliacao-fornecedor' && avaliacoesPendentes > 0 && (
+                <span className="rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{avaliacoesPendentes}</span>
+              )}
             </button>
           ))}
         </div>
@@ -154,6 +165,8 @@ export default function Pendencias({ user, onNavigate, abaInicial }: Props & { a
         <PendenciasProcessamento user={user} onNavigate={onNavigate} embutida />
       ) : aba === 'contingencias' ? (
         <PainelContingencias onNavigate={onNavigate} onTotal={setContingenciasAbertas} />
+      ) : aba === 'avaliacao-fornecedor' ? (
+        <PendenciasAvaliacaoFornecedor user={user} onTotal={setAvaliacoesPendentes} />
       ) : (
         <RetiradasPendentes user={user} onNavigate={onNavigate} />
       )}

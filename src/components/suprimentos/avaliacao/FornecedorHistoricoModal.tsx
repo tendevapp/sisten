@@ -5,34 +5,40 @@
  * Ficha do fornecedor: o que o próximo comprador precisa ver antes de emitir
  * um PO — números do período (ZL0132), recados dos colegas, ocorrências e a
  * última avaliação FRM.SUP-0005. Daqui sai o relatório em PDF para o fornecedor.
+ * O nome fantasia e a lista de itens comprados (PO, RM e descrição) ajudam a
+ * reconhecer o fornecedor pelo que ele fornece.
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Building2, ClipboardCheck, ClipboardList, FileDown, Loader2, MessageSquareQuote,
+  Building2, ClipboardCheck, ClipboardList, FileDown, Loader2, MessageSquareQuote, UserPlus, X,
 } from 'lucide-react';
 import type { Profile } from '../../../types';
 import Modal, { ModalBody, ModalHeader } from '../../ui/Modal';
 import PdfPreviewModal from '../../ui/PdfPreviewModal';
 import {
-  CATEGORIA_POR_ID, DECISOES_FRM, META_FRM, atuaEmMateriais, atuaEmServicos, faixaDaNota, otd, subtrairMeses, taxaPedidosComOcorrencia,
-  type CategoriaOcorrencia, type LinhaPainel, type TipoAvaliacaoFrm,
+  CATEGORIA_POR_ID, CLASSES_FORNECEDOR, DECISOES_FRM, META_FRM, ORDEM_CLASSES, atuaEmMateriais, atuaEmServicos, faixaDaNota, otd, subtrairMeses, taxaPedidosComOcorrencia,
+  type CategoriaOcorrencia, type ClasseFornecedor, type LinhaPainel, type TipoAvaliacaoFrm,
 } from '../../../lib/avaliacaoFornecedores';
 import {
-  carregarPainel, listarRegistros,
-  type AvaliacaoFrm, type FornecedorOpcao, type RegistroOcorrencia,
+  cancelarIndicacao, carregarPainel, definirClasseFornecedor, listarIndicacoes, listarItensFornecedor, listarRegistros, nomeFantasiaFornecedor,
+  type AvaliacaoFrm, type ClasseFornecedorInfo, type FornecedorOpcao, type IndicacaoAvaliacao, type ItemCompradoFornecedor, type RegistroOcorrencia,
 } from '../../../lib/avaliacaoFornecedoresApi';
+import { confirmar } from '../../../lib/confirmar';
+import { useToast } from '../../ui/Toast';
 import { gerarPdfRelatorioFornecedor } from '../../../lib/pdfExport/exportAvaliacaoFornecedorPdf';
 import { formatBRLCompacto, formatInt } from '../../../lib/format';
 import { formatarDataBR, hojeISO } from '../../../lib/fichaEpi';
 import { podeEditarFormulario } from '../../../lib/permissoesFormularios';
-import { Estrelas, Etiqueta, formatarCnpj } from './ui';
+import { Estrelas, Etiqueta, TagClasse, formatarCnpj, inputCls } from './ui';
 import RegistroCartao from './RegistroCartao';
+import ItensCompradosFornecedor from './ItensCompradosFornecedor';
+import IndicarAvaliadorModal from './IndicarAvaliadorModal';
 
 const pct = (n: number | null) => (n == null ? '—' : `${(n * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`);
 
 export default function FornecedorHistoricoModal({
-  user, fornecedor, avaliacoes, onClose, onRegistrar, onAvaliar, onEditarRegistro, versao,
+  user, fornecedor, avaliacoes, onClose, onRegistrar, onAvaliar, onEditarRegistro, versao, classe, onClasseAlterada,
 }: {
   user: Profile;
   fornecedor: FornecedorOpcao;
@@ -43,6 +49,9 @@ export default function FornecedorHistoricoModal({
   onEditarRegistro: (r: RegistroOcorrencia) => void;
   /** Muda quando algo foi salvo na página: recarrega. */
   versao?: number;
+  /** Tipo A/B/C do fornecedor (12 meses); o comprador pode fixar à mão. */
+  classe?: ClasseFornecedorInfo;
+  onClasseAlterada?: () => void;
 }) {
   const [meses, setMeses] = useState(12);
   const fim = hojeISO();
@@ -51,6 +60,12 @@ export default function FornecedorHistoricoModal({
   const [registros, setRegistros] = useState<RegistroOcorrencia[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [pdfAberto, setPdfAberto] = useState(false);
+  const [itens, setItens] = useState<ItemCompradoFornecedor[]>([]);
+  const [indicacoes, setIndicacoes] = useState<IndicacaoAvaliacao[]>([]);
+  const [indicando, setIndicando] = useState(false);
+  const [versaoInd, setVersaoInd] = useState(0);
+  const toast = useToast();
+  const [fantasia, setFantasia] = useState<{ nome: string; fonte: 'cadastro' | 'receita' } | null>(null);
 
   useEffect(() => {
     let vivo = true;
@@ -61,11 +76,50 @@ export default function FornecedorHistoricoModal({
         fornecedorCodigo: fornecedor.fornecedor_codigo,
         fornecedorNome: fornecedor.fornecedor_codigo ? null : fornecedor.fornecedor_nome,
       }),
+      fornecedor.fornecedor_codigo
+        ? listarItensFornecedor(fornecedor.fornecedor_codigo, inicio, fim).catch(() => [] as ItemCompradoFornecedor[])
+        : Promise.resolve([] as ItemCompradoFornecedor[]),
     ])
-      .then(([p, regs]) => { if (vivo) { setLinha(p[0] || null); setRegistros(regs); } })
+      .then(([p, regs, its]) => { if (vivo) { setLinha(p[0] || null); setRegistros(regs); setItens(its); } })
       .finally(() => vivo && setCarregando(false));
     return () => { vivo = false; };
   }, [fornecedor, inicio, fim, versao]);
+
+  // Nome fantasia: cadastro de contatos; sem ele, Receita pelo CNPJ (não trava a ficha)
+  const cnpjFornecedor = fornecedor.cnpj || linha?.cnpj || null;
+  useEffect(() => {
+    let vivo = true;
+    setFantasia(null);
+    nomeFantasiaFornecedor(fornecedor.fornecedor_codigo, cnpjFornecedor).then(f => { if (vivo) setFantasia(f); });
+    return () => { vivo = false; };
+  }, [fornecedor.fornecedor_codigo, cnpjFornecedor]);
+  // Pedidos de avaliação feitos a outras pessoas (Indicar avaliador)
+  useEffect(() => {
+    let vivo = true;
+    listarIndicacoes({
+      fornecedorCodigo: fornecedor.fornecedor_codigo,
+      fornecedorNome: fornecedor.fornecedor_codigo ? null : fornecedor.fornecedor_nome,
+    }).then(l => { if (vivo) setIndicacoes(l); }).catch(() => undefined);
+    return () => { vivo = false; };
+  }, [fornecedor, versao, versaoInd]);
+
+  const cancelar = async (ind: IndicacaoAvaliacao) => {
+    const ok = await confirmar({
+      titulo: 'Cancelar pedido de avaliação?',
+      mensagem: `${ind.avaliador_nome || 'O avaliador'} deixa de ver este fornecedor em Pendências.`,
+      confirmarLabel: 'Cancelar pedido',
+      variante: 'perigo',
+    });
+    if (!ok) return;
+    try {
+      await cancelarIndicacao(ind.id);
+      setVersaoInd(v => v + 1);
+    } catch (e: any) {
+      toast.error(e?.message || 'Falha ao cancelar.');
+    }
+  };
+
+  const mostrarFantasia = fantasia && fantasia.nome.trim().toUpperCase() !== fornecedor.fornecedor_nome.trim().toUpperCase();
 
   const noPeriodo = useMemo(() => registros.filter(r => r.data_registro >= inicio), [registros, inicio]);
   const recados = registros.filter(r => r.recomendacao?.trim());
@@ -106,7 +160,17 @@ export default function FornecedorHistoricoModal({
             </span>
             <div className="min-w-0">
               <h3 className="truncate text-lg font-extrabold" style={{ color: 'var(--ink-primary)' }}>{fornecedor.fornecedor_nome}</h3>
-              <p className="text-xs font-mono" style={{ color: 'var(--ink-muted)' }}>
+              {mostrarFantasia && (
+                <p className="truncate text-sm font-semibold" style={{ color: 'var(--ink-secondary)' }}
+                  title={fantasia!.fonte === 'receita' ? 'Nome fantasia na Receita Federal' : 'Nome fantasia no cadastro de fornecedores'}>
+                  {fantasia!.nome}
+                  <span className="ml-1.5 text-[10px] font-bold uppercase tracking-wide" style={{ color: 'var(--ink-muted)' }}>
+                    nome fantasia{fantasia!.fonte === 'receita' ? ' · Receita' : ''}
+                  </span>
+                </p>
+              )}
+              <p className="flex flex-wrap items-center gap-1.5 text-xs font-mono" style={{ color: 'var(--ink-muted)' }}>
+                <TagClasse info={classe} />
                 {fornecedor.fornecedor_codigo ? `SAP ${fornecedor.fornecedor_codigo}` : 'Sem código SAP'}
                 {(fornecedor.cnpj || linha?.cnpj) ? ` · CNPJ ${formatarCnpj(fornecedor.cnpj || linha?.cnpj)}` : ''}
               </p>
@@ -125,6 +189,7 @@ export default function FornecedorHistoricoModal({
               ))}
             </div>
             <div className="flex flex-wrap gap-2">
+              <BotaoAcao icon={UserPlus} onClick={() => setIndicando(true)}>Indicar avaliador</BotaoAcao>
               <BotaoAcao icon={ClipboardList} onClick={() => onRegistrar({ ...fornecedor, cnpj: fornecedor.cnpj || linha?.cnpj || null })}>Registrar ocorrência</BotaoAcao>
               {temMateriais && (
                 <BotaoAcao icon={ClipboardCheck} onClick={() => onAvaliar({ ...fornecedor, cnpj: fornecedor.cnpj || linha?.cnpj || null }, 'MATERIAIS')}>Avaliar (0005)</BotaoAcao>
@@ -159,6 +224,10 @@ export default function FornecedorHistoricoModal({
                 </div>
               </div>
 
+              {fornecedor.fornecedor_codigo && (
+                <ClasseEditor codigo={fornecedor.fornecedor_codigo} info={classe} onAlterada={onClasseAlterada} />
+              )}
+
               {/* Últimas avaliações FRM (0005 Materiais e 0003 Serviços) */}
               <div className="rounded-xl border px-4 py-3 space-y-2" style={{ borderColor: 'var(--hairline)' }}>
                 {ultimaFrm ? (
@@ -183,6 +252,36 @@ export default function FornecedorHistoricoModal({
                   <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>Ainda sem avaliação FRM.SUP-0005 / FRM.SUP-0003.</span>
                 )}
               </div>
+
+              {indicacoes.length > 0 && (
+                <div className="rounded-xl border px-4 py-3 space-y-2" style={{ borderColor: 'var(--hairline)' }}>
+                  <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--ink-secondary)' }}>
+                    <UserPlus className="h-3.5 w-3.5" /> Pedidos de avaliação
+                  </div>
+                  {indicacoes.slice(0, 8).map(ind => {
+                    const cor = ind.status === 'respondida' ? '#16a34a' : ind.status === 'cancelada' ? '#64748b' : '#d97706';
+                    return (
+                      <div key={ind.id} className="flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                        <span className="min-w-0">
+                          <b style={{ color: 'var(--ink-primary)' }}>@{ind.avaliador_nome || 'avaliador'}</b>
+                          {' · '}{META_FRM[ind.tipo].codigoForm}
+                          {' · '}pedido por {ind.indicado_por_nome?.split(' ')[0] || '—'} em {formatarDataBR(ind.created_at)}
+                          {ind.respondida_em ? `, respondido em ${formatarDataBR(ind.respondida_em)}` : ''}
+                        </span>
+                        <span className="flex items-center gap-1.5">
+                          <Etiqueta cor={cor}>{ind.status === 'pendente' ? 'Aguardando' : ind.status === 'respondida' ? 'Respondida' : 'Cancelada'}</Etiqueta>
+                          {ind.status === 'pendente' && (
+                            <button type="button" onClick={() => void cancelar(ind)} className="rounded p-1 hover:bg-[var(--surface-raised)]"
+                              aria-label={`Cancelar pedido de avaliação de ${ind.avaliador_nome || 'avaliador'}`} style={{ color: 'var(--ink-muted)' }}>
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               {porCategoria.length > 0 && (
                 <div className="space-y-1.5">
@@ -216,6 +315,8 @@ export default function FornecedorHistoricoModal({
                 </div>
               )}
 
+              {fornecedor.fornecedor_codigo && <ItensCompradosFornecedor key={meses} itens={itens} meses={meses} />}
+
               <div className="space-y-2">
                 <div className="text-xs font-bold" style={{ color: 'var(--ink-secondary)' }}>Registros ({registros.length})</div>
                 {registros.length === 0 ? (
@@ -231,6 +332,15 @@ export default function FornecedorHistoricoModal({
           )}
         </ModalBody>
       </Modal>
+
+      {indicando && (
+        <IndicarAvaliadorModal
+          fornecedor={{ ...fornecedor, cnpj: fornecedor.cnpj || linha?.cnpj || null }}
+          tiposPossiveis={[...(temMateriais ? ['MATERIAIS' as const] : []), ...(temServicos ? ['SERVICOS' as const] : [])]}
+          onClose={() => setIndicando(false)}
+          onIndicado={() => { setIndicando(false); setVersaoInd(v => v + 1); }}
+        />
+      )}
 
       {pdfAberto && (
         <PdfPreviewModal
@@ -264,5 +374,56 @@ function BotaoAcao({ icon: Icon, children, onClick, primario }: { icon: typeof B
     >
       <Icon className="h-3.5 w-3.5" /> {children}
     </button>
+  );
+}
+
+/** Tipo A/B/C: de onde veio e troca manual (vale sobre o automático). */
+function ClasseEditor({ codigo, info, onAlterada }: { codigo: string; info?: ClasseFornecedorInfo; onAlterada?: () => void }) {
+  const toast = useToast();
+  const [escolha, setEscolha] = useState<ClasseFornecedor | ''>(info?.classe_manual ?? '');
+  const [motivo, setMotivo] = useState(info?.motivo_manual ?? '');
+  const [salvando, setSalvando] = useState(false);
+  useEffect(() => { setEscolha(info?.classe_manual ?? ''); setMotivo(info?.motivo_manual ?? ''); }, [info]);
+
+  const mudou = (escolha || null) !== (info?.classe_manual ?? null) || (escolha && motivo !== (info?.motivo_manual ?? ''));
+  const salvar = async () => {
+    setSalvando(true);
+    try {
+      await definirClasseFornecedor(codigo, escolha || null, motivo);
+      toast.success(escolha ? `Fornecedor fixado como ${CLASSES_FORNECEDOR[escolha].rotulo}.` : 'Tipo volta a ser calculado pelos itens comprados.');
+      onAlterada?.();
+    } catch (e: any) {
+      toast.error(e?.message || 'Falha ao gravar o tipo.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const auto = info?.classe_auto;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-4 py-2.5 text-xs" style={{ borderColor: 'var(--hairline)' }}>
+      <span className="font-bold" style={{ color: 'var(--ink-secondary)' }}>Tipo do fornecedor</span>
+      <span style={{ color: 'var(--ink-muted)' }}>
+        {auto
+          ? <>Automático: <b style={{ color: CLASSES_FORNECEDOR[auto].cor }}>{CLASSES_FORNECEDOR[auto].rotulo}</b> ({info!.itens_a} item(ns) A · {info!.itens_b} B · {info!.itens_c} C em 12 meses)</>
+          : 'Sem compra nos últimos 12 meses para calcular.'}
+      </span>
+      <label className="sr-only" htmlFor={`classe-${codigo}`}>Fixar tipo do fornecedor</label>
+      <select id={`classe-${codigo}`} value={escolha} onChange={e => setEscolha(e.target.value as ClasseFornecedor | '')}
+        className="rounded-lg border px-2 py-1 text-xs font-bold" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-raised)', color: 'var(--ink-primary)' }}>
+        <option value="">Automático</option>
+        {ORDEM_CLASSES.map(c => <option key={c} value={c}>Fixar {CLASSES_FORNECEDOR[c].rotulo} — {CLASSES_FORNECEDOR[c].resumo}</option>)}
+      </select>
+      {escolha && (
+        <input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Motivo (opcional)" aria-label="Motivo do tipo fixado"
+          className={`${inputCls} w-auto min-w-[180px] flex-1 py-1 text-xs`} />
+      )}
+      {mudou && (
+        <button type="button" onClick={() => void salvar()} disabled={salvando}
+          className="inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-bold text-white disabled:opacity-60" style={{ background: 'var(--brand)' }}>
+          {salvando && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Salvar tipo
+        </button>
+      )}
+    </div>
   );
 }

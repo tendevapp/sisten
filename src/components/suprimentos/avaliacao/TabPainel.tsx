@@ -5,6 +5,7 @@
  * Aba "Painel de fornecedores": X pedidos/itens comprados (ZL0132) × Y
  * ocorrências registradas no período, com OTD do SAP, nota média e última
  * avaliação FRM. Clique abre a ficha do fornecedor (histórico + relatório).
+ * Filtro pelo tipo do fornecedor (A estruturais, B consumíveis, C improdutivos).
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
@@ -17,10 +18,12 @@ import {
   CATEGORIA_POR_ID, META_FRM, atuaEmMateriais, atuaEmServicos, faixaDaNota, normalizarBusca, otd, subtrairMeses, taxaPedidosComOcorrencia,
   type CategoriaOcorrencia, type LinhaPainel, type SegmentoFornecedor,
 } from '../../../lib/avaliacaoFornecedores';
-import { carregarPainel, type FornecedorOpcao } from '../../../lib/avaliacaoFornecedoresApi';
+import { carregarClasses, carregarPainel, type ClasseFornecedorInfo, type FornecedorOpcao } from '../../../lib/avaliacaoFornecedoresApi';
 import { formatBRLCompacto, formatInt } from '../../../lib/format';
 import { formatarDataBR, hojeISO } from '../../../lib/fichaEpi';
-import { Chip, Estrelas, Etiqueta, inputCls } from './ui';
+import {
+  Chip, Estrelas, Etiqueta, FiltroClasse, TagClasse, contarClasses, inputCls, passaFiltroClasse, type FiltroClasseValor,
+} from './ui';
 
 type Coluna = 'fornecedor' | 'pedidos' | 'itens' | 'valor' | 'otd' | 'ocorrencias' | 'taxa' | 'estrelas' | 'frm';
 
@@ -41,8 +44,14 @@ function valorColuna(l: LinhaPainel, c: Coluna): number | string {
 }
 
 export default function TabPainel({
-  painel12, onFornecedor, versao,
-}: { painel12: LinhaPainel[]; onFornecedor: (f: FornecedorOpcao) => void; versao: number }) {
+  painel12, classes12, onFornecedor, versao,
+}: {
+  painel12: LinhaPainel[];
+  /** Tipo A/B/C dos últimos 12 meses; outro período recalcula aqui. */
+  classes12?: Map<string, ClasseFornecedorInfo>;
+  onFornecedor: (f: FornecedorOpcao) => void;
+  versao: number;
+}) {
   const toast = useToast();
   const [meses, setMeses] = useState(12);
   const [linhas, setLinhas] = useState<LinhaPainel[]>(painel12);
@@ -51,6 +60,17 @@ export default function TabPainel({
   const [soComOcorrencia, setSoComOcorrencia] = useState(false);
   const [filtroSeg, setFiltroSeg] = useState<'TODOS' | 'MATERIAIS' | 'SERVICOS'>('TODOS');
   const [ordem, setOrdem] = useState<{ col: Coluna; dir: SortDir }>({ col: 'ocorrencias', dir: 'desc' });
+  const [filtroClasse, setFiltroClasse] = useState<FiltroClasseValor>('TODOS');
+  const [classesPeriodo, setClassesPeriodo] = useState<Map<string, ClasseFornecedorInfo> | null>(null);
+  const classes = (meses === 12 ? classes12 : classesPeriodo) ?? classes12 ?? new Map<string, ClasseFornecedorInfo>();
+
+  useEffect(() => {
+    if (meses === 12) { setClassesPeriodo(null); return; }
+    let vivo = true;
+    const fim = hojeISO();
+    carregarClasses(subtrairMeses(fim, meses), fim).then(m => vivo && setClassesPeriodo(m)).catch(() => undefined);
+    return () => { vivo = false; };
+  }, [meses, versao]);
 
   useEffect(() => {
     if (meses === 12) { setLinhas(painel12); return; }
@@ -71,6 +91,7 @@ export default function TabPainel({
       if (filtroSeg === 'MATERIAIS' && !atuaEmMateriais(l)) return false;
       if (filtroSeg === 'SERVICOS' && !atuaEmServicos(l)) return false;
       if (soComOcorrencia && l.ocorrencias === 0) return false;
+      if (!passaFiltroClasse(l.fornecedor_codigo, filtroClasse, classes)) return false;
       if (t && !normalizarBusca(`${l.fornecedor_nome} ${l.fornecedor_codigo} ${l.cnpj}`).includes(t)) return false;
       return true;
     });
@@ -81,7 +102,9 @@ export default function TabPainel({
       const cmp = typeof va === 'string' ? va.localeCompare(vb as string, 'pt-BR') : (va as number) - (vb as number);
       return cmp * sinal || b.valor - a.valor;
     });
-  }, [linhas, busca, soComOcorrencia, filtroSeg, ordem]);
+  }, [linhas, busca, soComOcorrencia, filtroSeg, ordem, filtroClasse, classes]);
+
+  const contagemClasses = useMemo(() => contarClasses(linhas.map(l => l.fornecedor_codigo), classes), [linhas, classes]);
 
   const contSeg = useMemo(() => ({
     materiais: linhas.filter(l => atuaEmMateriais(l)).length,
@@ -133,6 +156,7 @@ export default function TabPainel({
         </div>
         {carregando && <Loader2 className="h-4 w-4 animate-spin" style={{ color: 'var(--ink-muted)' }} />}
       </div>
+      <FiltroClasse valor={filtroClasse} onChange={setFiltroClasse} contagem={contagemClasses} />
       <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
         {formatInt(totais.fornecedores)} fornecedores com pedido · {formatInt(totais.itens)} itens comprados ·{' '}
         <b style={{ color: totais.ocorrencias ? '#b45309' : undefined }}>{formatInt(totais.ocorrencias)} ocorrências</b> em {totais.comOcorrencia} fornecedor(es)
@@ -146,7 +170,10 @@ export default function TabPainel({
             {visiveis.slice(0, 300).map(l => (
               <TableCardRow key={l.chave} onClick={() => onFornecedor(forn(l))} accent={l.ocorrencias ? '#d97706' : undefined}>
                 <div className="flex items-center justify-between gap-2">
-                  <div className="text-sm font-bold truncate" style={{ color: 'var(--ink-primary)' }}>{l.fornecedor_nome}</div>
+                  <div className="flex min-w-0 items-center gap-1.5 text-sm font-bold" style={{ color: 'var(--ink-primary)' }}>
+                    <TagClasse compacto info={l.fornecedor_codigo ? classes.get(l.fornecedor_codigo) : undefined} />
+                    <span className="truncate">{l.fornecedor_nome}</span>
+                  </div>
                   {badgeSegmento(l.segmento)}
                 </div>
                 <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
@@ -187,6 +214,7 @@ export default function TabPainel({
                           </button>
                           <div className="mt-0.5 flex items-center gap-1.5">
                             <span className="font-mono text-[10px]" style={{ color: 'var(--ink-muted)' }}>{l.fornecedor_codigo || '—'}</span>
+                            <TagClasse compacto info={l.fornecedor_codigo ? classes.get(l.fornecedor_codigo) : undefined} />
                             {badgeSegmento(l.segmento)}
                             {(l.contratos || 0) > 0 && <span className="text-[10px]" style={{ color: 'var(--ink-muted)' }}>{l.contratos} contr.</span>}
                           </div>

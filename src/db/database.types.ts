@@ -1658,6 +1658,7 @@ export type Database = {
           roles: string[] | null
           sector_id: string | null
           status: string | null
+          sup_aval_indicacoes_pendentes: number
           tours_seen: Json
         }
         Insert: {
@@ -1677,6 +1678,7 @@ export type Database = {
           roles?: string[] | null
           sector_id?: string | null
           status?: string | null
+          sup_aval_indicacoes_pendentes?: number
           tours_seen?: Json
         }
         Update: {
@@ -1696,6 +1698,7 @@ export type Database = {
           roles?: string[] | null
           sector_id?: string | null
           status?: string | null
+          sup_aval_indicacoes_pendentes?: number
           tours_seen?: Json
         }
         Relationships: [

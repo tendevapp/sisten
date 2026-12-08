@@ -11,6 +11,11 @@
  * contratos da ME3N e ocorrências registradas) e marca as respostas sugeridas
  * de cada pergunta, com o porquê ao lado. O avaliador confirma ou troca; a nota
  * segue exatamente os pesos da planilha oficial.
+ *
+ * Com `indicacao` (Pendências › Ava. Fornecedor) é o avaliador indicado pelo
+ * comprador quem responde: fornecedor e formulário fixos, sem valores nem
+ * sugestões (ele não lê a ZL0132 do módulo) — só a lista do que foi comprado —
+ * e a gravação passa pela RPC que confere o pedido.
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
@@ -26,9 +31,10 @@ import {
   type LinhaPainel, type RespostasFrm, type SugestaoFrm, type TipoAvaliacaoFrm,
 } from '../../../lib/avaliacaoFornecedores';
 import {
-  atualizarAvaliacaoFrm, carregarPainel, criarAvaliacaoFrm, listarRegistros,
-  type AvaliacaoFrm, type FornecedorOpcao, type RegistroOcorrencia,
+  atualizarAvaliacaoFrm, carregarPainel, criarAvaliacaoFrm, listarRegistros, responderIndicacao,
+  type AvaliacaoFrm, type FornecedorOpcao, type IndicacaoAvaliacao, type RegistroOcorrencia,
 } from '../../../lib/avaliacaoFornecedoresApi';
+import ItensIndicacao from './ItensIndicacao';
 import { formatBRLCompacto, formatInt } from '../../../lib/format';
 import { hojeISO } from '../../../lib/fichaEpi';
 import { BarraPct, BuscaFornecedor, Etiqueta, formatarCnpj, inputCls, rotuloCls } from './ui';
@@ -40,16 +46,20 @@ interface Props {
   avaliacao?: AvaliacaoFrm | null;
   fornecedorInicial?: FornecedorOpcao | null;
   tipoInicial?: TipoAvaliacaoFrm;
+  /** Resposta a um pedido de avaliação (avaliador indicado). */
+  indicacao?: IndicacaoAvaliacao | null;
 }
 
 const pct = (n: number) => `${(n * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`;
 
-export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornecedorInicial, tipoInicial }: Props) {
+export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornecedorInicial, tipoInicial, indicacao }: Props) {
   const toast = useToast();
   const editando = !!avaliacao;
+  const indicado = !!indicacao;
 
   const [tipo, setTipo] = useState<TipoAvaliacaoFrm>(() => {
     if (avaliacao) return avaliacao.tipo;
+    if (indicacao) return indicacao.tipo;
     if (tipoInicial) return tipoInicial;
     if (fornecedorInicial?.segmento === 'SERVICOS') return 'SERVICOS';
     return 'MATERIAIS';
@@ -60,9 +70,11 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
   const [fornecedor, setFornecedor] = useState<FornecedorOpcao | null>(() =>
     avaliacao
       ? { fornecedor_codigo: avaliacao.fornecedor_codigo, fornecedor_nome: avaliacao.fornecedor_nome, cnpj: avaliacao.fornecedor_cnpj }
-      : fornecedorInicial ?? null);
+      : indicacao
+        ? { fornecedor_codigo: indicacao.fornecedor_codigo, fornecedor_nome: indicacao.fornecedor_nome, cnpj: indicacao.fornecedor_cnpj }
+        : fornecedorInicial ?? null);
   const [data, setData] = useState(avaliacao?.data_avaliacao || hojeISO());
-  const [meses, setMeses] = useState(avaliacao?.periodo_meses || 12);
+  const [meses, setMeses] = useState(avaliacao?.periodo_meses || indicacao?.periodo_meses || 12);
   const [resp, setResp] = useState(avaliacao?.resp_avaliacao || user.name || '');
   const [respostas, setRespostas] = useState<RespostasFrm>(avaliacao?.respostas || {});
   const [justificativas, setJustificativas] = useState<Record<string, string>>(avaliacao?.justificativas || {});
@@ -82,7 +94,7 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
   const [chaveCarregada, setChaveCarregada] = useState('');
 
   useEffect(() => {
-    if (!fornecedor) { setLinha(null); setRegistros([]); return; }
+    if (!fornecedor || indicado) { setLinha(null); setRegistros([]); return; }
     let vivo = true;
     const chave = chavePeriodo;
     setCarregandoPeriodo(true);
@@ -107,7 +119,7 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
   }, [fornecedor, inicio, data, tipo, chavePeriodo]);
 
   const sugestoes = useMemo<Record<string, SugestaoFrm>>(() => {
-    if (!fornecedor) return {};
+    if (!fornecedor || indicado) return {};
     const pedidosRef = tipo === 'SERVICOS' ? (linha?.pedidos_servicos ?? linha?.pedidos ?? 0) : (linha?.pedidos_materiais ?? linha?.pedidos ?? 0);
     return sugerirRespostasFrm({
       pedidos: pedidosRef,
@@ -193,7 +205,13 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
           registros: registros.length, ocorrencias: totalOcorrencias, por_categoria: porCategoria,
         },
       };
-      if (avaliacao) {
+      if (indicacao) {
+        // O avaliador não vê valores: o resumo do período vai só com as datas.
+        const r = await responderIndicacao(indicacao.id, { ...dados, resumo_periodo: { inicio, fim: data } });
+        toast.success(r.offline
+          ? 'Avaliação guardada no aparelho; sobe quando a conexão voltar.'
+          : r.codigo ? `Avaliação ${r.codigo} (${meta.codigoForm}) enviada a Suprimentos.` : 'Avaliação enviada a Suprimentos.');
+      } else if (avaliacao) {
         await atualizarAvaliacaoFrm(avaliacao.id, dados);
         toast.success(`${avaliacao.codigo || 'Avaliação'} atualizada.`);
       } else {
@@ -223,7 +241,7 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
           {/* Coluna das perguntas */}
           <div className="space-y-5 min-w-0">
             <section className="space-y-3">
-              {!editando && (
+              {!editando && !indicado && (
                 <div>
                   <span className={rotuloCls}>Tipo de avaliação / Formulário</span>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -256,6 +274,18 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
 
               <div>
                 <span className={rotuloCls}>Empresa *</span>
+                {indicado ? (
+                  <div className="rounded-xl border px-3 py-2.5" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-raised)' }}>
+                    <div className="text-sm font-extrabold" style={{ color: 'var(--ink-primary)' }}>{indicacao!.fornecedor_nome}</div>
+                    <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      Pedido por {indicacao!.indicado_por_nome || 'Suprimentos'}
+                      {indicacao!.fornecedor_cnpj ? ` · CNPJ ${formatarCnpj(indicacao!.fornecedor_cnpj)}` : ''}
+                    </div>
+                    {indicacao!.mensagem && (
+                      <p className="mt-1 text-xs italic" style={{ color: 'var(--ink-secondary)' }}>“{indicacao!.mensagem}”</p>
+                    )}
+                  </div>
+                ) : (
                 <BuscaFornecedor
                   valor={fornecedor}
                   onChange={f => {
@@ -269,6 +299,7 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
                   }}
                   autoFocus={!fornecedor}
                 />
+                )}
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <label>
@@ -486,7 +517,14 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
               </div>
             </div>
 
-            {fornecedor && (
+            {indicado && (
+              <div className="space-y-2">
+                <div className="text-xs font-bold" style={{ color: 'var(--ink-primary)' }}>O que foi comprado</div>
+                <ItensIndicacao indicacaoId={indicacao!.id} compacto />
+              </div>
+            )}
+
+            {fornecedor && !indicado && (
               <div className="rounded-2xl border p-4 space-y-2 text-xs" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-card)' }}>
                 <div className="font-bold" style={{ color: 'var(--ink-primary)' }}>Período avaliado ({meta.rotuloClasse})</div>
                 <div style={{ color: 'var(--ink-muted)' }}>
@@ -536,7 +574,7 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
             style={{ background: meta.cor }}
           >
             {salvando && <Loader2 className="h-4 w-4 animate-spin" />}
-            {editando ? 'Salvar alterações' : `Registrar ${meta.codigoForm}`}
+            {editando ? 'Salvar alterações' : indicado ? `Enviar ${meta.codigoForm}` : `Registrar ${meta.codigoForm}`}
           </button>
         </div>
       </ModalFooter>

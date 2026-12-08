@@ -28,6 +28,7 @@ import { Chip, Indicador, inputCls } from '../components/suprimentos/avaliacao/u
 import OcorrenciaFormModal from '../components/suprimentos/avaliacao/OcorrenciaFormModal';
 import FrmFormModal from '../components/suprimentos/avaliacao/FrmFormModal';
 import FornecedorHistoricoModal from '../components/suprimentos/avaliacao/FornecedorHistoricoModal';
+import IndicarAvaliadorModal from '../components/suprimentos/avaliacao/IndicarAvaliadorModal';
 import TabOcorrencias, { sugestaoEhMinha } from '../components/suprimentos/avaliacao/TabOcorrencias';
 import TabFrm from '../components/suprimentos/avaliacao/TabFrm';
 import TabPainel from '../components/suprimentos/avaliacao/TabPainel';
@@ -37,8 +38,8 @@ import {
   type LinhaPainel, type TipoAvaliacaoFrm,
 } from '../lib/avaliacaoFornecedores';
 import {
-  carregarPainel, dispensarSugestao, excluirAvaliacaoFrm, excluirRegistro, listarAvaliacoesFrm, listarRegistros, listarSugestoes,
-  type AvaliacaoFrm, type FornecedorOpcao, type RegistroOcorrencia, type SugestaoRegistro,
+  carregarClasses, carregarPainel, dispensarSugestao, excluirAvaliacaoFrm, excluirRegistro, listarAvaliacoesFrm, listarIndicacoes, listarRegistros, listarSugestoes,
+  type AvaliacaoFrm, type ClasseFornecedorInfo, type FornecedorOpcao, type IndicacaoAvaliacao, type RegistroOcorrencia, type SugestaoRegistro,
 } from '../lib/avaliacaoFornecedoresApi';
 import type { RelatorioFrm0013, RelatorioRespostas } from '../lib/avaliacaoFornecedoresRelatorio';
 import {
@@ -90,6 +91,25 @@ export default function AvaliacaoFornecedores({ user }: Props) {
   const [modal, setModal] = useState<ModalAberto>(null);
   const [historico, setHistorico] = useState<FornecedorOpcao | null>(null);
   const [processando, setProcessando] = useState(false);
+  // Pedidos de avaliação em aberto (Indicar avaliador): tag @ na fila de pendentes
+  const [indicacoes, setIndicacoes] = useState<IndicacaoAvaliacao[]>([]);
+  const [indicar, setIndicar] = useState<{ fornecedor: FornecedorOpcao; tipo: TipoAvaliacaoFrm } | null>(null);
+  const recarregarIndicacoes = useCallback(() => {
+    listarIndicacoes({ status: ['pendente'] }).then(setIndicacoes).catch(() => undefined);
+  }, []);
+  useEffect(() => { recarregarIndicacoes(); }, [recarregarIndicacoes, versao]);
+
+  // Tipo A/B/C de cada fornecedor (compras dos últimos 12 meses + tipo fixado à mão)
+  const [classes12, setClasses12] = useState<Map<string, ClasseFornecedorInfo>>(new Map());
+  const [versaoClasses, setVersaoClasses] = useState(0);
+  useEffect(() => {
+    let vivo = true;
+    const fim = hojeISO();
+    carregarClasses(subtrairMeses(fim, 12), fim)
+      .then(m => { if (vivo) setClasses12(m); })
+      .catch(() => undefined);
+    return () => { vivo = false; };
+  }, [versaoClasses]);
 
   const carregar = useCallback(async () => {
     setCarregando(true);
@@ -223,9 +243,20 @@ export default function AvaliacaoFornecedores({ user }: Props) {
           onExcluir={a => setModal({ tipo: 'excluirFrm', avaliacao: a })}
           onPdf={a => setModal({ tipo: 'pdfFrm', avaliacao: a })}
           onFornecedor={setHistorico}
+          indicacoes={indicacoes}
+          classes={classes12}
+          onIndicar={(f, tipoFrm) => setIndicar({ fornecedor: f, tipo: tipoFrm })}
         />
       )}
-      {aba === 'painel' && <TabPainel painel12={painel12} onFornecedor={setHistorico} versao={versao} />}
+      {indicar && (
+        <IndicarAvaliadorModal
+          fornecedor={indicar.fornecedor}
+          tiposPossiveis={[indicar.tipo]}
+          onClose={() => setIndicar(null)}
+          onIndicado={() => { setIndicar(null); recarregarIndicacoes(); }}
+        />
+      )}
+      {aba === 'painel' && <TabPainel painel12={painel12} classes12={classes12} onFornecedor={setHistorico} versao={versao} />}
       {aba === 'relatorios' && (
         <TabRelatorios
           avaliacoes={avaliacoes}
@@ -243,7 +274,9 @@ export default function AvaliacaoFornecedores({ user }: Props) {
           fornecedor={historico}
           avaliacoes={avaliacoes}
           versao={versao}
-          onClose={() => setHistorico(null)}
+          classe={historico.fornecedor_codigo ? classes12.get(historico.fornecedor_codigo) : undefined}
+          onClasseAlterada={() => setVersaoClasses(v => v + 1)}
+          onClose={() => { setHistorico(null); recarregarIndicacoes(); }}
           onRegistrar={f => setModal({ tipo: 'ocorrencia', fornecedor: f })}
           onAvaliar={(f, tipoFrm) => setModal({ tipo: 'frm', fornecedor: f, tipoFrm })}
           onEditarRegistro={r => setModal({ tipo: 'ocorrencia', registro: r })}

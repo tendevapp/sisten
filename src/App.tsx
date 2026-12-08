@@ -1298,7 +1298,9 @@ export default function App() {
         return <Dashboard user={user} onNavigate={handleNavigate} />;
 
       case '/pendencias':
-        if (canAccessPage(user, 'geral_pendencias')) {
+        // Pedido de avaliação de fornecedor chega pela notificação antes de o
+        // perfil (com a contagem) ser relido: a aba confere no servidor.
+        if (canAccessPage(user, 'geral_pendencias') || window.location.hash.includes('aba=avaliacao-fornecedor')) {
           return <Pendencias user={user} onNavigate={handleNavigate} />;
         }
         return <Dashboard user={user} onNavigate={handleNavigate} />;
