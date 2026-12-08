@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Download, ExternalLink, FileText, Loader2, X } from 'lucide-react';
 import type { PdfGerado } from '../../lib/pdfExport/formularioPdf';
+import BotaoImprimirPdf from '../ui/BotaoImprimirPdf';
 
 interface Props {
   gerar: () => Promise<PdfGerado>;
@@ -68,6 +69,7 @@ export default function FormularioPdfPreview({ gerar, onClose }: Props) {
                 <ExternalLink className="h-4 w-4" /> Nova aba
               </a>
             )}
+            <BotaoImprimirPdf bytes={pdf?.bytes} />
             <button type="button" disabled={!pdf} onClick={baixar} className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60">
               <Download className="h-4 w-4" /> Baixar PDF
             </button>

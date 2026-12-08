@@ -11,6 +11,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { AlertTriangle, Download, ExternalLink, FileText, Loader2, X } from 'lucide-react';
 import PdfPaginasCanvas, { navegadorSemPdfEmbutido } from './PdfPaginasCanvas';
+import BotaoImprimirPdf from './BotaoImprimirPdf';
 
 export interface PdfGerado {
   bytes: Uint8Array;
@@ -117,6 +118,7 @@ export default function PdfPreviewModal({ gerar, onClose, tituloPadrao, onBaixar
                 <ExternalLink className="h-4 w-4" /> Nova aba
               </a>
             )}
+            <BotaoImprimirPdf bytes={pdf?.bytes} disabled={gerando} onImprimir={pdf && onBaixar ? () => onBaixar(pdf) : undefined} />
             <button
               type="button"
               disabled={!pdf || gerando}

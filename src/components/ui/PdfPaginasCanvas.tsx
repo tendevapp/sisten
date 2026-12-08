@@ -9,16 +9,12 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { navegadorSemPdfEmbutido } from '../../lib/imprimirPdf';
+
+export { navegadorSemPdfEmbutido };
 
 interface Props {
   bytes: Uint8Array;
-}
-
-/** true quando o navegador nao consegue mostrar PDF embutido (tipico de celular). */
-export function navegadorSemPdfEmbutido(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  if (navigator.pdfViewerEnabled === false) return true;
-  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 }
 
 export default function PdfPaginasCanvas({ bytes }: Props) {

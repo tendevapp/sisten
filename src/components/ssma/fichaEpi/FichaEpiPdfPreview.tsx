@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, Download, ExternalLink, FileText, Loader2, PenTool, X } from 'lucide-react';
 import { gerarFichaEpiPdf, type PdfGerado } from '../../../lib/pdfExport/exportSsmaFichaEpiPdf';
 import { mensagemErroFichaEpi, type SsmaFichaEpi } from '../../../lib/ssmaFichaEpiApi';
+import BotaoImprimirPdf from '../../ui/BotaoImprimirPdf';
 
 interface Props {
   fichas: SsmaFichaEpi[];
@@ -83,6 +84,7 @@ export default function FichaEpiPdfPreview({ fichas, mostrarAssinaturaInicial = 
                 <ExternalLink className="h-4 w-4" /> Nova aba
               </a>
             )}
+            <BotaoImprimirPdf bytes={pdf?.bytes} disabled={gerando} />
             <button type="button" disabled={!pdf || gerando} onClick={baixar} className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60">
               <Download className="h-4 w-4" /> Baixar PDF
             </button>
