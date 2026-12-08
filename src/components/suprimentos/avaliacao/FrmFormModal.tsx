@@ -2,23 +2,28 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * FRM.SUP-0005 — Questionário para avaliação de desempenho de fornecedores
- * (materiais). Código AVF-DDMMYY-NN.
+ * Avaliação periódica de fornecedores:
+ *  - FRM.SUP-0005 — Materiais (12 questões)
+ *  - FRM.SUP-0003 — Serviços e Contratos (13 questões + Plano de Desenvolvimento)
+ * Código AVF-DDMMYY-NN.
  *
- * Ao escolher o fornecedor, a tela carrega o período (pedidos da ZL0132 e
- * ocorrências registradas) e já marca a resposta sugerida de cada pergunta,
- * com o porquê ao lado. O avaliador confirma ou troca; a nota segue a planilha
- * oficial (pesos em `FRM_SUP_0005`).
+ * Ao escolher o fornecedor, a tela carrega o período (pedidos da ZL0132 /
+ * contratos da ME3N e ocorrências registradas) e marca as respostas sugeridas
+ * de cada pergunta, com o porquê ao lado. O avaliador confirma ou troca; a nota
+ * segue exatamente os pesos da planilha oficial.
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ClipboardCheck, Loader2, Sparkles, Wand2 } from 'lucide-react';
+import { ClipboardCheck, Loader2, Plus, Sparkles, Trash2, Wand2 } from 'lucide-react';
 import type { Profile } from '../../../types';
 import Modal, { ModalBody, ModalFooter, ModalHeader } from '../../ui/Modal';
 import { useToast } from '../../ui/Toast';
 import {
-  CATEGORIA_POR_ID, DECISOES_FRM, FRM_SUP_0005, calcularNotaFrm, faixaDaNota, otd, subtrairMeses, sugerirRespostasFrm,
-  type CategoriaOcorrencia, type DecisaoFrm, type LinhaPainel, type RespostasFrm, type SugestaoFrm,
+  CATEGORIA_POR_ID, DECISOES_FRM, META_FRM,
+  calcularNotaFrm, criteriosDoFrm, faixaDaNota, limparPlanoDesenvolvimento,
+  novoItemPlanoDesenvolvimento, otd, subtrairMeses, sugerirRespostasFrm,
+  type CategoriaOcorrencia, type DecisaoFrm, type ItemPlanoDesenvolvimento,
+  type LinhaPainel, type RespostasFrm, type SugestaoFrm, type TipoAvaliacaoFrm,
 } from '../../../lib/avaliacaoFornecedores';
 import {
   atualizarAvaliacaoFrm, carregarPainel, criarAvaliacaoFrm, listarRegistros,
@@ -34,13 +39,23 @@ interface Props {
   onSalvo: () => void;
   avaliacao?: AvaliacaoFrm | null;
   fornecedorInicial?: FornecedorOpcao | null;
+  tipoInicial?: TipoAvaliacaoFrm;
 }
 
 const pct = (n: number) => `${(n * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`;
 
-export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornecedorInicial }: Props) {
+export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornecedorInicial, tipoInicial }: Props) {
   const toast = useToast();
   const editando = !!avaliacao;
+
+  const [tipo, setTipo] = useState<TipoAvaliacaoFrm>(() => {
+    if (avaliacao) return avaliacao.tipo;
+    if (tipoInicial) return tipoInicial;
+    if (fornecedorInicial?.segmento === 'SERVICOS') return 'SERVICOS';
+    return 'MATERIAIS';
+  });
+  const meta = META_FRM[tipo];
+  const criterios = useMemo(() => criteriosDoFrm(tipo), [tipo]);
 
   const [fornecedor, setFornecedor] = useState<FornecedorOpcao | null>(() =>
     avaliacao
@@ -53,6 +68,9 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
   const [justificativas, setJustificativas] = useState<Record<string, string>>(avaliacao?.justificativas || {});
   const [decisao, setDecisao] = useState<DecisaoFrm | null>(avaliacao?.decisao || null);
   const [justificativaFinal, setJustificativaFinal] = useState(avaliacao?.justificativa_final || '');
+  const [plano, setPlano] = useState<ItemPlanoDesenvolvimento[]>(() =>
+    avaliacao?.plano_desenvolvimento?.length ? avaliacao.plano_desenvolvimento : [],
+  );
   const [salvando, setSalvando] = useState(false);
 
   // Período
@@ -60,8 +78,7 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
   const [linha, setLinha] = useState<LinhaPainel | null>(null);
   const [registros, setRegistros] = useState<RegistroOcorrencia[]>([]);
   const [carregandoPeriodo, setCarregandoPeriodo] = useState(false);
-  // Sugestões só valem depois que o período do fornecedor atual chegou
-  const chavePeriodo = fornecedor ? `${fornecedor.fornecedor_codigo || fornecedor.fornecedor_nome}|${inicio}|${data}` : '';
+  const chavePeriodo = fornecedor ? `${tipo}|${fornecedor.fornecedor_codigo || fornecedor.fornecedor_nome}|${inicio}|${data}` : '';
   const [chaveCarregada, setChaveCarregada] = useState('');
 
   useEffect(() => {
@@ -70,7 +87,7 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
     const chave = chavePeriodo;
     setCarregandoPeriodo(true);
     Promise.all([
-      fornecedor.fornecedor_codigo ? carregarPainel(inicio, data, fornecedor.fornecedor_codigo) : Promise.resolve([] as LinhaPainel[]),
+      fornecedor.fornecedor_codigo ? carregarPainel(inicio, data, fornecedor.fornecedor_codigo, tipo) : Promise.resolve([] as LinhaPainel[]),
       listarRegistros({
         desde: inicio,
         fornecedorCodigo: fornecedor.fornecedor_codigo,
@@ -87,17 +104,18 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
       .finally(() => vivo && setCarregandoPeriodo(false));
     return () => { vivo = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fornecedor, inicio, data, chavePeriodo]);
+  }, [fornecedor, inicio, data, tipo, chavePeriodo]);
 
   const sugestoes = useMemo<Record<string, SugestaoFrm>>(() => {
     if (!fornecedor) return {};
+    const pedidosRef = tipo === 'SERVICOS' ? (linha?.pedidos_servicos ?? linha?.pedidos ?? 0) : (linha?.pedidos_materiais ?? linha?.pedidos ?? 0);
     return sugerirRespostasFrm({
-      pedidos: linha?.pedidos || 0,
+      pedidos: pedidosRef,
       ocorrencias: registros.flatMap(r => (r.ocorrencias || []).map(o => ({
         tipo: o.tipo, codigo: r.codigo, nro_pedido: r.nro_pedido, impactos: r.impactos,
       }))),
-    });
-  }, [fornecedor, linha, registros]);
+    }, tipo);
+  }, [fornecedor, linha, registros, tipo]);
 
   // Avaliação nova: marca as sugestões nas perguntas ainda sem resposta
   useEffect(() => {
@@ -109,11 +127,30 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
     });
   }, [sugestoes, editando, fornecedor, chavePeriodo, chaveCarregada]);
 
-  const nota = useMemo(() => calcularNotaFrm(respostas), [respostas]);
+  const nota = useMemo(() => calcularNotaFrm(respostas, tipo), [respostas, tipo]);
   const faixa = faixaDaNota(nota.notaFinal);
   const decisaoFinal = decisao ?? faixa.decisao;
 
+  // Abre uma linha pronta no Plano de Desenvolvimento ao marcar DESENVOLVER
+  useEffect(() => {
+    if (decisaoFinal === 'DESENVOLVER' && plano.length === 0) {
+      setPlano([novoItemPlanoDesenvolvimento()]);
+    }
+  }, [decisaoFinal, plano.length]);
+
+  const trocarTipo = (novoTipo: TipoAvaliacaoFrm) => {
+    if (novoTipo === tipo || editando) return;
+    setTipo(novoTipo);
+    setRespostas({});
+    setJustificativas({});
+    setChaveCarregada('');
+  };
+
   const aplicarSugestoes = () => setRespostas(Object.fromEntries(Object.entries(sugestoes).map(([q, s]) => [q, s.valor])));
+
+  const atualizarItemPlano = (id: string, campo: keyof ItemPlanoDesenvolvimento, valor: string) => {
+    setPlano(atual => atual.map(item => (item.id === id ? { ...item, [campo]: valor } : item)));
+  };
 
   const porCategoria = useMemo(() => {
     const out: Record<string, number> = {};
@@ -130,12 +167,13 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
       toast.error('Justifique a avaliação final (desenvolvimento ou desqualificação).');
       return;
     }
+    const planoLimpo = decisaoFinal === 'DESENVOLVER' ? limparPlanoDesenvolvimento(plano) : [];
     setSalvando(true);
     try {
       const dados = {
         data_avaliacao: data,
         periodo_meses: meses,
-        tipo: 'MATERIAIS' as const,
+        tipo,
         fornecedor_codigo: fornecedor.fornecedor_codigo,
         fornecedor_nome: fornecedor.fornecedor_nome,
         fornecedor_cnpj: fornecedor.cnpj,
@@ -146,6 +184,7 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
         classificacao: faixa.classificacao,
         decisao: decisaoFinal,
         justificativa_final: justificativaFinal.trim() || null,
+        plano_desenvolvimento: planoLimpo,
         resp_avaliacao: resp.trim() || null,
         resumo_periodo: {
           inicio, fim: data,
@@ -159,7 +198,7 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
         toast.success(`${avaliacao.codigo || 'Avaliação'} atualizada.`);
       } else {
         const a = await criarAvaliacaoFrm(dados);
-        toast.success(a.codigo ? `Avaliação ${a.codigo} registrada.` : 'Avaliação registrada.');
+        toast.success(a.codigo ? `Avaliação ${a.codigo} (${meta.codigoForm}) registrada.` : 'Avaliação registrada.');
       }
       onSalvo();
     } catch (e: any) {
@@ -170,13 +209,13 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
   };
 
   return (
-    <Modal onClose={onClose} maxWidth="max-w-5xl" ariaLabel="Avaliação FRM.SUP-0005" disableOutsideClose>
+    <Modal onClose={onClose} maxWidth="max-w-5xl" ariaLabel={`Avaliação ${meta.codigoForm}`} disableOutsideClose>
       <ModalHeader onClose={onClose}>
         <h3 className="text-lg font-extrabold flex items-center gap-2" style={{ color: 'var(--ink-primary)' }}>
-          <ClipboardCheck className="h-5 w-5" style={{ color: 'var(--brand)' }} />
-          {editando ? `Editar ${avaliacao?.codigo || 'avaliação'}` : 'Avaliação de desempenho — Materiais'}
+          <ClipboardCheck className="h-5 w-5" style={{ color: meta.cor }} />
+          {editando ? `Editar ${avaliacao?.codigo || 'avaliação'} (${meta.codigoForm})` : `Avaliação de desempenho — ${meta.rotuloCurto}`}
         </h3>
-        <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>FRM.SUP-0005 · Questionário para avaliação de desempenho de fornecedores</p>
+        <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>{meta.codigoForm} ({meta.revisao}) · {meta.titulo}</p>
       </ModalHeader>
 
       <ModalBody>
@@ -184,9 +223,52 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
           {/* Coluna das perguntas */}
           <div className="space-y-5 min-w-0">
             <section className="space-y-3">
+              {!editando && (
+                <div>
+                  <span className={rotuloCls}>Tipo de avaliação / Formulário</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {(['MATERIAIS', 'SERVICOS'] as TipoAvaliacaoFrm[]).map(t => {
+                      const m = META_FRM[t];
+                      const ativo = tipo === t;
+                      return (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => trocarTipo(t)}
+                          className="rounded-xl border-2 px-3.5 py-2.5 text-left transition-all"
+                          style={ativo
+                            ? { borderColor: m.cor, background: `color-mix(in srgb, ${m.cor} 9%, transparent)` }
+                            : { borderColor: 'var(--hairline)', background: 'var(--surface-raised)' }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold" style={{ color: ativo ? m.cor : 'var(--ink-primary)' }}>{m.rotuloCurto}</span>
+                            <span className="font-mono text-[11px] font-bold" style={{ color: ativo ? m.cor : 'var(--ink-muted)' }}>{m.codigoForm}</span>
+                          </div>
+                          <div className="mt-0.5 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                            {t === 'MATERIAIS' ? 'Fornecedores de materiais · 12 questões' : 'Serviços e contratos · 13 questões + plano'}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <span className={rotuloCls}>Empresa *</span>
-                <BuscaFornecedor valor={fornecedor} onChange={f => { setFornecedor(f); if (!editando) setRespostas({}); }} autoFocus={!fornecedor} />
+                <BuscaFornecedor
+                  valor={fornecedor}
+                  onChange={f => {
+                    setFornecedor(f);
+                    if (!editando) {
+                      setRespostas({});
+                      setChaveCarregada('');
+                      if (f?.segmento === 'SERVICOS' && !tipoInicial) setTipo('SERVICOS');
+                      else if (f?.segmento === 'MATERIAIS' && !tipoInicial) setTipo('MATERIAIS');
+                    }
+                  }}
+                  autoFocus={!fornecedor}
+                />
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <label>
@@ -220,7 +302,7 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
               </div>
             )}
 
-            {FRM_SUP_0005.map(c => (
+            {criterios.map(c => (
               <section key={c.id} className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2 border-b pb-1.5" style={{ borderColor: 'var(--hairline)' }}>
                   <h4 className="text-sm font-extrabold uppercase tracking-wide" style={{ color: 'var(--ink-primary)' }}>{c.titulo}</h4>
@@ -233,6 +315,7 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
                   const atual = respostas[q.id];
                   const notaQ = nota.porQuestao[q.id];
                   const negativa = notaQ === 0;
+                  const permiteJustificativa = negativa || !!justificativas[q.id] || (tipo === 'SERVICOS' && !q.id.startsWith('1.') && !q.id.startsWith('2.'));
                   return (
                     <div key={q.id} className="rounded-xl border p-3 space-y-2" style={{ borderColor: negativa ? 'color-mix(in srgb, #dc2626 40%, transparent)' : 'var(--hairline)', background: 'var(--surface-card)' }}>
                       <p className="text-sm" style={{ color: 'var(--ink-primary)' }}>
@@ -266,11 +349,11 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
                           <span>Sugestão: <b>{q.opcoes.find(o => o.valor === s.valor)?.rotulo}</b> — {s.motivo}</span>
                         </p>
                       )}
-                      {(negativa || justificativas[q.id]) && (
+                      {permiteJustificativa && (
                         <input
                           value={justificativas[q.id] || ''}
                           onChange={e => setJustificativas(j => ({ ...j, [q.id]: e.target.value }))}
-                          placeholder="Justificativa"
+                          placeholder={negativa ? 'Justificativa (recomendada para resposta negativa)' : 'Justificativa (opcional)'}
                           className={`${inputCls} text-xs`}
                         />
                       )}
@@ -281,7 +364,7 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
             ))}
 
             {/* Avaliação final */}
-            <section className="space-y-2.5">
+            <section className="space-y-3">
               <div className="border-b pb-1.5" style={{ borderColor: 'var(--hairline)' }}>
                 <h4 className="text-sm font-extrabold uppercase tracking-wide" style={{ color: 'var(--ink-primary)' }}>Avaliação final</h4>
               </div>
@@ -308,18 +391,90 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
                 <span className={rotuloCls}>Justificativa para avaliação final{decisaoFinal !== 'MANTER' ? ' *' : ''}</span>
                 <textarea value={justificativaFinal} onChange={e => setJustificativaFinal(e.target.value)} rows={3} className={inputCls} />
               </label>
+
+              {/* Plano de Desenvolvimento (aba oficial do FRM.SUP-0003 e disponível para 0005 ao desenvolver) */}
+              {(decisaoFinal === 'DESENVOLVER' || plano.length > 0) && (
+                <div className="rounded-xl border p-3.5 space-y-3" style={{ borderColor: 'color-mix(in srgb, #d97706 40%, transparent)', background: 'color-mix(in srgb, #d97706 4%, var(--surface-card))' }}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h5 className="text-xs font-extrabold uppercase tracking-wide" style={{ color: '#b45309' }}>Plano de Desenvolvimento do Fornecedor</h5>
+                      <p className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                        Liste os pontos a desenvolver, ação corretiva, responsável e prazo — alimenta a coluna "Plano de Ação" no FRM.SUP-0013.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPlano(p => [...p, novoItemPlanoDesenvolvimento()])}
+                      className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold"
+                      style={{ borderColor: '#d97706', color: '#b45309', background: 'var(--surface-card)' }}
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Adicionar ponto
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {plano.map((item, idx) => (
+                      <div key={item.id} className="rounded-lg border p-2.5 space-y-2" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-card)' }}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-extrabold uppercase" style={{ color: 'var(--ink-muted)' }}>Ponto {idx + 1}</span>
+                          {plano.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setPlano(p => p.filter(x => x.id !== item.id))}
+                              className="rounded p-1 hover:bg-[var(--surface-raised)]"
+                              style={{ color: 'var(--status-critical)' }}
+                              aria-label={`Remover ponto ${idx + 1}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            value={item.desvio}
+                            onChange={e => atualizarItemPlano(item.id, 'desvio', e.target.value)}
+                            placeholder="Desvio observado"
+                            className={`${inputCls} text-xs`}
+                          />
+                          <input
+                            value={item.acao_corretiva}
+                            onChange={e => atualizarItemPlano(item.id, 'acao_corretiva', e.target.value)}
+                            placeholder="Ação corretiva necessária"
+                            className={`${inputCls} text-xs`}
+                          />
+                          <input
+                            value={item.responsavel}
+                            onChange={e => atualizarItemPlano(item.id, 'responsavel', e.target.value)}
+                            placeholder="Responsável pela ação"
+                            className={`${inputCls} text-xs`}
+                          />
+                          <input
+                            type="date"
+                            value={item.prazo}
+                            onChange={e => atualizarItemPlano(item.id, 'prazo', e.target.value)}
+                            className={`${inputCls} text-xs`}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </section>
           </div>
 
           {/* Coluna do placar */}
           <aside className="lg:sticky lg:top-0 self-start space-y-3">
             <div className="rounded-2xl border p-4 text-center" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-card)' }}>
+              <div className="flex items-center justify-center gap-1.5 mb-1">
+                <Etiqueta cor={meta.cor}>{meta.codigoForm}</Etiqueta>
+              </div>
               <div className="text-[11px] font-bold uppercase tracking-wide" style={{ color: 'var(--ink-muted)' }}>Nota final</div>
               <div className="text-5xl font-black tabular-nums leading-tight" style={{ color: faixa.cor }}>{pct(nota.notaFinal)}</div>
               <Etiqueta cor={faixa.cor}>{faixa.rotulo}</Etiqueta>
               <div className="mt-1 text-[11px]" style={{ color: 'var(--ink-muted)' }}>{nota.respondidas} de {nota.total} respondidas</div>
               <div className="mt-3 space-y-1.5 text-left">
-                {FRM_SUP_0005.map(c => (
+                {criterios.map(c => (
                   <div key={c.id}>
                     <div className="flex justify-between text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
                       <span>{c.rotuloCurto}</span>
@@ -333,7 +488,7 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
 
             {fornecedor && (
               <div className="rounded-2xl border p-4 space-y-2 text-xs" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-card)' }}>
-                <div className="font-bold" style={{ color: 'var(--ink-primary)' }}>Período avaliado</div>
+                <div className="font-bold" style={{ color: 'var(--ink-primary)' }}>Período avaliado ({meta.rotuloClasse})</div>
                 <div style={{ color: 'var(--ink-muted)' }}>
                   {inicio.split('-').reverse().join('/')} a {data.split('-').reverse().join('/')}
                   {fornecedor.cnpj ? <><br />CNPJ {formatarCnpj(fornecedor.cnpj)}</> : null}
@@ -343,8 +498,13 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
                 ) : (
                   <dl className="grid grid-cols-2 gap-x-2 gap-y-1">
                     <dt style={{ color: 'var(--ink-muted)' }}>Pedidos</dt><dd className="text-right font-bold">{formatInt(linha?.pedidos || 0)}</dd>
+                    {tipo === 'SERVICOS' && (
+                      <>
+                        <dt style={{ color: 'var(--ink-muted)' }}>Contratos (ME3N)</dt><dd className="text-right font-bold">{formatInt(linha?.contratos || 0)}</dd>
+                      </>
+                    )}
                     <dt style={{ color: 'var(--ink-muted)' }}>Itens</dt><dd className="text-right font-bold">{formatInt(linha?.itens || 0)}</dd>
-                    <dt style={{ color: 'var(--ink-muted)' }}>Valor</dt><dd className="text-right font-bold">{formatBRLCompacto(linha?.valor || 0)}</dd>
+                    <dt style={{ color: 'var(--ink-muted)' }}>Valor</dt><dd className="text-right font-bold">{formatBRLCompacto(tipo === 'SERVICOS' ? (linha?.valor_servicos ?? linha?.valor ?? 0) : (linha?.valor_materiais ?? linha?.valor ?? 0))}</dd>
                     <dt style={{ color: 'var(--ink-muted)' }}>OTD (SAP)</dt><dd className="text-right font-bold">{otdPeriodo == null ? '—' : pct(otdPeriodo)}</dd>
                     <dt style={{ color: 'var(--ink-muted)' }}>Ocorrências</dt><dd className="text-right font-bold">{totalOcorrencias}</dd>
                   </dl>
@@ -373,10 +533,10 @@ export default function FrmFormModal({ user, onClose, onSalvo, avaliacao, fornec
             onClick={() => void salvar()}
             disabled={salvando}
             className="inline-flex items-center gap-2 rounded-lg px-5 py-2 text-sm font-bold text-white disabled:opacity-60"
-            style={{ background: 'var(--brand)' }}
+            style={{ background: meta.cor }}
           >
             {salvando && <Loader2 className="h-4 w-4 animate-spin" />}
-            {editando ? 'Salvar alterações' : 'Registrar avaliação'}
+            {editando ? 'Salvar alterações' : `Registrar ${meta.codigoForm}`}
           </button>
         </div>
       </ModalFooter>

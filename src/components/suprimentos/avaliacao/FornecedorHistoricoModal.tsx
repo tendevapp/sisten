@@ -15,8 +15,8 @@ import type { Profile } from '../../../types';
 import Modal, { ModalBody, ModalHeader } from '../../ui/Modal';
 import PdfPreviewModal from '../../ui/PdfPreviewModal';
 import {
-  CATEGORIA_POR_ID, DECISOES_FRM, faixaDaNota, otd, subtrairMeses, taxaPedidosComOcorrencia,
-  type CategoriaOcorrencia, type LinhaPainel,
+  CATEGORIA_POR_ID, DECISOES_FRM, META_FRM, atuaEmMateriais, atuaEmServicos, faixaDaNota, otd, subtrairMeses, taxaPedidosComOcorrencia,
+  type CategoriaOcorrencia, type LinhaPainel, type TipoAvaliacaoFrm,
 } from '../../../lib/avaliacaoFornecedores';
 import {
   carregarPainel, listarRegistros,
@@ -39,7 +39,7 @@ export default function FornecedorHistoricoModal({
   avaliacoes: AvaliacaoFrm[];
   onClose: () => void;
   onRegistrar: (f: FornecedorOpcao) => void;
-  onAvaliar: (f: FornecedorOpcao) => void;
+  onAvaliar: (f: FornecedorOpcao, tipo?: TipoAvaliacaoFrm) => void;
   onEditarRegistro: (r: RegistroOcorrencia) => void;
   /** Muda quando algo foi salvo na página: recarrega. */
   versao?: number;
@@ -71,7 +71,11 @@ export default function FornecedorHistoricoModal({
   const recados = registros.filter(r => r.recomendacao?.trim());
   const avs = avaliacoes.filter(a =>
     fornecedor.fornecedor_codigo ? a.fornecedor_codigo === fornecedor.fornecedor_codigo : a.fornecedor_nome === fornecedor.fornecedor_nome);
+  const ultimaFrmMat = avs.find(a => a.tipo === 'MATERIAIS');
+  const ultimaFrmSrv = avs.find(a => a.tipo === 'SERVICOS');
   const ultimaFrm = avs[0];
+  const temServicos = linha ? atuaEmServicos(linha) : fornecedor.segmento === 'SERVICOS' || fornecedor.segmento === 'AMBOS';
+  const temMateriais = linha ? atuaEmMateriais(linha) : fornecedor.segmento !== 'SERVICOS';
 
   // Linha do painel montada também para fornecedor fora da ZL0132
   const linhaPdf: LinhaPainel = linha ?? {
@@ -122,7 +126,15 @@ export default function FornecedorHistoricoModal({
             </div>
             <div className="flex flex-wrap gap-2">
               <BotaoAcao icon={ClipboardList} onClick={() => onRegistrar({ ...fornecedor, cnpj: fornecedor.cnpj || linha?.cnpj || null })}>Registrar ocorrência</BotaoAcao>
-              <BotaoAcao icon={ClipboardCheck} onClick={() => onAvaliar({ ...fornecedor, cnpj: fornecedor.cnpj || linha?.cnpj || null })}>Avaliar (FRM)</BotaoAcao>
+              {temMateriais && (
+                <BotaoAcao icon={ClipboardCheck} onClick={() => onAvaliar({ ...fornecedor, cnpj: fornecedor.cnpj || linha?.cnpj || null }, 'MATERIAIS')}>Avaliar (0005)</BotaoAcao>
+              )}
+              {temServicos && (
+                <BotaoAcao icon={ClipboardCheck} onClick={() => onAvaliar({ ...fornecedor, cnpj: fornecedor.cnpj || linha?.cnpj || null }, 'SERVICOS')}>Avaliar (0003)</BotaoAcao>
+              )}
+              {!temMateriais && !temServicos && (
+                <BotaoAcao icon={ClipboardCheck} onClick={() => onAvaliar({ ...fornecedor, cnpj: fornecedor.cnpj || linha?.cnpj || null })}>Avaliar (FRM)</BotaoAcao>
+              )}
               <BotaoAcao icon={FileDown} onClick={() => setPdfAberto(true)} primario>Relatório p/ fornecedor</BotaoAcao>
             </div>
           </div>
@@ -147,23 +159,28 @@ export default function FornecedorHistoricoModal({
                 </div>
               </div>
 
-              {/* Última avaliação FRM */}
-              <div className="rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2" style={{ borderColor: 'var(--hairline)' }}>
+              {/* Últimas avaliações FRM (0005 Materiais e 0003 Serviços) */}
+              <div className="rounded-xl border px-4 py-3 space-y-2" style={{ borderColor: 'var(--hairline)' }}>
                 {ultimaFrm ? (
-                  <>
-                    <div className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
-                      <b style={{ color: 'var(--ink-primary)' }}>Última avaliação FRM.SUP-0005:</b> {ultimaFrm.codigo} em {formatarDataBR(ultimaFrm.data_avaliacao)}
-                      {avs.length > 1 ? ` · ${avs.length} avaliações no total` : ''}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-lg font-black" style={{ color: faixaDaNota(ultimaFrm.nota_final).cor }}>{pct(ultimaFrm.nota_final)}</span>
-                      <Etiqueta cor={DECISOES_FRM.find(d => d.valor === ultimaFrm.decisao)?.cor || '#64748b'}>
-                        {DECISOES_FRM.find(d => d.valor === ultimaFrm.decisao)?.rotulo}
-                      </Etiqueta>
-                    </div>
-                  </>
+                  [ultimaFrmMat, ultimaFrmSrv].filter((x): x is AvaliacaoFrm => !!x).map(av => {
+                    const m = META_FRM[av.tipo];
+                    return (
+                      <div key={av.id} className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                          <Etiqueta cor={m.cor}>{m.codigoForm}</Etiqueta>{' '}
+                          <b style={{ color: 'var(--ink-primary)' }}>{av.codigo}</b> em {formatarDataBR(av.data_avaliacao)}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-lg font-black" style={{ color: faixaDaNota(av.nota_final).cor }}>{pct(av.nota_final)}</span>
+                          <Etiqueta cor={DECISOES_FRM.find(d => d.valor === av.decisao)?.cor || '#64748b'}>
+                            {DECISOES_FRM.find(d => d.valor === av.decisao)?.rotulo}
+                          </Etiqueta>
+                        </div>
+                      </div>
+                    );
+                  })
                 ) : (
-                  <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>Ainda sem avaliação FRM.SUP-0005.</span>
+                  <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>Ainda sem avaliação FRM.SUP-0005 / FRM.SUP-0003.</span>
                 )}
               </div>
 

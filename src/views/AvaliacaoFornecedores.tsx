@@ -8,16 +8,16 @@
  *  - Ocorrências (rotina): o comprador registra o que deu errado num
  *    fornecimento — várias ocorrências num lançamento só. Os POs com
  *    pendência de recebimento / de NF aparecem prontos para registrar.
- *  - FRM.SUP-0005 (anual): questionário oficial, com respostas sugeridas
- *    pelas ocorrências do período.
- * O painel cruza X itens comprados (ZL0132) × Y ocorrências por fornecedor e
- * gera o relatório para enviar ao fornecedor. Regras em
- * `lib/avaliacaoFornecedores.ts`; banco em `lib/avaliacaoFornecedoresApi.ts`.
+ *  - Avaliação periódica (anual): separada entre Materiais (FRM.SUP-0005) e
+ *    Serviços/Contratos (FRM.SUP-0003), com respostas sugeridas pelas
+ *    ocorrências do período e Plano de Desenvolvimento.
+ *  - Relatórios: Relatório das Respostas (questão a questão) e modelo oficial
+ *    FRM.SUP-0013 (Lista de Avaliação Desempenho Fornecedores) em Excel e PDF.
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle, Award, BarChart3, CalendarClock, ClipboardCheck, ClipboardList, Inbox, RefreshCw, Users,
+  AlertTriangle, Award, BarChart3, CalendarClock, ClipboardCheck, ClipboardList, FileSpreadsheet, Inbox, RefreshCw, Users,
 } from 'lucide-react';
 import type { Profile } from '../types';
 import { useToast } from '../components/ui/Toast';
@@ -31,12 +31,19 @@ import FornecedorHistoricoModal from '../components/suprimentos/avaliacao/Fornec
 import TabOcorrencias, { sugestaoEhMinha } from '../components/suprimentos/avaliacao/TabOcorrencias';
 import TabFrm from '../components/suprimentos/avaliacao/TabFrm';
 import TabPainel from '../components/suprimentos/avaliacao/TabPainel';
-import { frmVencida, subtrairMeses, type LinhaPainel } from '../lib/avaliacaoFornecedores';
+import TabRelatorios from '../components/suprimentos/avaliacao/TabRelatorios';
+import {
+  atuaEmMateriais, atuaEmServicos, frmVencida, subtrairMeses,
+  type LinhaPainel, type TipoAvaliacaoFrm,
+} from '../lib/avaliacaoFornecedores';
 import {
   carregarPainel, dispensarSugestao, excluirAvaliacaoFrm, excluirRegistro, listarAvaliacoesFrm, listarRegistros, listarSugestoes,
   type AvaliacaoFrm, type FornecedorOpcao, type RegistroOcorrencia, type SugestaoRegistro,
 } from '../lib/avaliacaoFornecedoresApi';
-import { gerarPdfAvaliacaoFrm } from '../lib/pdfExport/exportAvaliacaoFornecedorPdf';
+import type { RelatorioFrm0013, RelatorioRespostas } from '../lib/avaliacaoFornecedoresRelatorio';
+import {
+  gerarPdfAvaliacaoFrm, gerarPdfFrm0013, gerarPdfRelatorioRespostas,
+} from '../lib/pdfExport/exportAvaliacaoFornecedorPdf';
 import { hojeISO } from '../lib/fichaEpi';
 
 interface Props {
@@ -44,12 +51,13 @@ interface Props {
   onNavigate: (path: string) => void;
 }
 
-type Aba = 'ocorrencias' | 'frm' | 'painel';
+type Aba = 'ocorrencias' | 'frm' | 'painel' | 'relatorios';
 
 const ABAS: { id: Aba; rotulo: string; icon: typeof Award }[] = [
   { id: 'ocorrencias', rotulo: 'Ocorrências', icon: ClipboardList },
-  { id: 'frm', rotulo: 'Avaliação FRM.SUP-0005', icon: ClipboardCheck },
+  { id: 'frm', rotulo: 'Avaliações (0005 / 0003)', icon: ClipboardCheck },
   { id: 'painel', rotulo: 'Painel de fornecedores', icon: BarChart3 },
+  { id: 'relatorios', rotulo: 'Relatórios & FRM.SUP-0013', icon: FileSpreadsheet },
 ];
 
 const MOTIVOS_DISPENSA = [
@@ -61,10 +69,12 @@ const MOTIVOS_DISPENSA = [
 
 type ModalAberto =
   | { tipo: 'ocorrencia'; registro?: RegistroOcorrencia; sugestao?: SugestaoRegistro; fornecedor?: FornecedorOpcao }
-  | { tipo: 'frm'; avaliacao?: AvaliacaoFrm; fornecedor?: FornecedorOpcao }
+  | { tipo: 'frm'; avaliacao?: AvaliacaoFrm; fornecedor?: FornecedorOpcao; tipoFrm?: TipoAvaliacaoFrm }
   | { tipo: 'excluirRegistro'; registro: RegistroOcorrencia }
   | { tipo: 'excluirFrm'; avaliacao: AvaliacaoFrm }
   | { tipo: 'pdfFrm'; avaliacao: AvaliacaoFrm }
+  | { tipo: 'pdfFrm0013'; relatorio: RelatorioFrm0013 }
+  | { tipo: 'pdfRespostas'; relatorio: RelatorioRespostas; subtitulo: string }
   | { tipo: 'dispensar'; sugestao: SugestaoRegistro }
   | null;
 
@@ -117,7 +127,15 @@ export default function AvaliacaoFornecedores({ user }: Props) {
     return registros.filter(r => r.data_registro >= desde).reduce((s, r) => s + (r.ocorrencias?.length || 0), 0);
   }, [registros]);
   const fornComOcorrencia = useMemo(() => painel12.filter(l => l.ocorrencias > 0).length, [painel12]);
-  const frmPendentes = useMemo(() => painel12.filter(l => l.pedidos > 0 && frmVencida(l.frm_data, hoje)).length, [painel12, hoje]);
+  const frmPendentesMat = useMemo(
+    () => painel12.filter(l => atuaEmMateriais(l) && frmVencida(l.frm_mat_data ?? (l.frm_tipo === 'MATERIAIS' ? l.frm_data : null), hoje)).length,
+    [painel12, hoje],
+  );
+  const frmPendentesSrv = useMemo(
+    () => painel12.filter(l => atuaEmServicos(l) && frmVencida(l.frm_srv_data ?? (l.frm_tipo === 'SERVICOS' ? l.frm_data : null), hoje)).length,
+    [painel12, hoje],
+  );
+  const frmPendentesTotal = frmPendentesMat + frmPendentesSrv;
 
   const confirmarExclusao = async () => {
     if (!modal || (modal.tipo !== 'excluirRegistro' && modal.tipo !== 'excluirFrm')) return;
@@ -143,7 +161,7 @@ export default function AvaliacaoFornecedores({ user }: Props) {
             Avaliação de Fornecedores
           </h2>
           <p className="mt-1 text-base" style={{ color: 'var(--ink-secondary)' }}>
-            Registre as ocorrências de cada fornecimento e faça a avaliação anual (FRM.SUP-0005). O histórico fica visível para quem for comprar de novo.
+            Registre ocorrências, avalie Materiais (FRM.SUP-0005) e Serviços/Contratos (FRM.SUP-0003) e exporte os relatórios no modelo FRM.SUP-0013.
           </p>
         </div>
         <button type="button" onClick={() => void carregar()} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold" style={{ borderColor: 'var(--hairline)', color: 'var(--ink-secondary)' }}>
@@ -155,7 +173,13 @@ export default function AvaliacaoFornecedores({ user }: Props) {
         <Indicador icon={Inbox} rotulo={`POs com pendência para registrar${minhas ? ` (${minhas} seus)` : ''}`} valor={sugestoes.length} tom="#d97706" onClick={() => setAba('ocorrencias')} />
         <Indicador icon={AlertTriangle} rotulo="Ocorrências nos últimos 30 dias" valor={ultimos30} tom="var(--status-critical)" onClick={() => setAba('ocorrencias')} />
         <Indicador icon={Users} rotulo="Fornecedores com ocorrência (12 meses)" valor={fornComOcorrencia} tom="var(--brand)" onClick={() => setAba('painel')} />
-        <Indicador icon={CalendarClock} rotulo="Avaliação anual pendente" valor={frmPendentes} tom="#7c3aed" onClick={() => setAba('frm')} />
+        <Indicador
+          icon={CalendarClock}
+          rotulo={`Avaliações pendentes (${frmPendentesMat} mat · ${frmPendentesSrv} serv)`}
+          valor={frmPendentesTotal}
+          tom="#7c3aed"
+          onClick={() => setAba('frm')}
+        />
       </div>
 
       <div className="flex flex-wrap items-center gap-1 rounded-xl border p-1 w-fit max-w-full overflow-x-auto" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-raised)' }}>
@@ -194,7 +218,7 @@ export default function AvaliacaoFornecedores({ user }: Props) {
           avaliacoes={avaliacoes}
           painel12={painel12}
           carregando={carregando}
-          onNova={f => setModal({ tipo: 'frm', fornecedor: f })}
+          onNova={(f, tipoFrm) => setModal({ tipo: 'frm', fornecedor: f, tipoFrm })}
           onEditar={a => setModal({ tipo: 'frm', avaliacao: a })}
           onExcluir={a => setModal({ tipo: 'excluirFrm', avaliacao: a })}
           onPdf={a => setModal({ tipo: 'pdfFrm', avaliacao: a })}
@@ -202,6 +226,16 @@ export default function AvaliacaoFornecedores({ user }: Props) {
         />
       )}
       {aba === 'painel' && <TabPainel painel12={painel12} onFornecedor={setHistorico} versao={versao} />}
+      {aba === 'relatorios' && (
+        <TabRelatorios
+          avaliacoes={avaliacoes}
+          carregando={carregando}
+          onPdfFrm0013={relatorio => setModal({ tipo: 'pdfFrm0013', relatorio })}
+          onPdfRespostas={(relatorio, subtitulo) => setModal({ tipo: 'pdfRespostas', relatorio, subtitulo })}
+          onPdfAvaliacao={a => setModal({ tipo: 'pdfFrm', avaliacao: a })}
+          onFornecedor={setHistorico}
+        />
+      )}
 
       {historico && !modal && (
         <FornecedorHistoricoModal
@@ -211,7 +245,7 @@ export default function AvaliacaoFornecedores({ user }: Props) {
           versao={versao}
           onClose={() => setHistorico(null)}
           onRegistrar={f => setModal({ tipo: 'ocorrencia', fornecedor: f })}
-          onAvaliar={f => setModal({ tipo: 'frm', fornecedor: f })}
+          onAvaliar={(f, tipoFrm) => setModal({ tipo: 'frm', fornecedor: f, tipoFrm })}
           onEditarRegistro={r => setModal({ tipo: 'ocorrencia', registro: r })}
         />
       )}
@@ -231,12 +265,19 @@ export default function AvaliacaoFornecedores({ user }: Props) {
           user={user}
           avaliacao={modal.avaliacao}
           fornecedorInicial={modal.fornecedor}
+          tipoInicial={modal.tipoFrm}
           onClose={() => setModal(null)}
           onSalvo={() => void aposSalvar()}
         />
       )}
       {modal?.tipo === 'pdfFrm' && (
         <PdfPreviewModal gerar={() => gerarPdfAvaliacaoFrm(modal.avaliacao)} onClose={() => setModal(null)} />
+      )}
+      {modal?.tipo === 'pdfFrm0013' && (
+        <PdfPreviewModal gerar={() => gerarPdfFrm0013(modal.relatorio)} onClose={() => setModal(null)} />
+      )}
+      {modal?.tipo === 'pdfRespostas' && (
+        <PdfPreviewModal gerar={() => gerarPdfRelatorioRespostas(modal.relatorio, modal.subtitulo)} onClose={() => setModal(null)} />
       )}
       {(modal?.tipo === 'excluirRegistro' || modal?.tipo === 'excluirFrm') && (
         <ConfirmDialog

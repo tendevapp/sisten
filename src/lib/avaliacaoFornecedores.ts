@@ -304,8 +304,93 @@ export function validarLancamento(l: LancamentoOcorrenciaInput): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// FRM.SUP-0005 — Questionário para avaliação de desempenho de fornecedores (materiais)
+// FRM.SUP-0005 (Materiais) e FRM.SUP-0003 (Serviços e Contratos)
 // ---------------------------------------------------------------------------
+
+export type TipoAvaliacaoFrm = 'MATERIAIS' | 'SERVICOS';
+export type SegmentoFornecedor = 'MATERIAIS' | 'SERVICOS' | 'AMBOS';
+
+export interface MetaFrm {
+  tipo: TipoAvaliacaoFrm;
+  codigoForm: string;
+  revisao: string;
+  procedimento: string;
+  titulo: string;
+  rotuloCurto: string;
+  rotuloClasse: string;
+  cor: string;
+}
+
+export const META_FRM: Record<TipoAvaliacaoFrm, MetaFrm> = {
+  MATERIAIS: {
+    tipo: 'MATERIAIS',
+    codigoForm: 'FRM.SUP-0005',
+    revisao: 'Rev.: 01',
+    procedimento: 'PO.SUP-0005',
+    titulo: 'Questionário para avaliação de desempenho de fornecedores — Materiais',
+    rotuloCurto: 'Materiais',
+    rotuloClasse: 'Materiais',
+    cor: '#2563eb',
+  },
+  SERVICOS: {
+    tipo: 'SERVICOS',
+    codigoForm: 'FRM.SUP-0003',
+    revisao: 'Rev.: 01 · 08/11/2021',
+    procedimento: 'PO.SUP-0003',
+    titulo: 'Questionário para avaliação de desempenho de fornecedores — Serviços',
+    rotuloCurto: 'Serviços e Contratos',
+    rotuloClasse: 'Serviços',
+    cor: '#7c3aed',
+  },
+};
+
+export interface ItemPlanoDesenvolvimento {
+  id: string;
+  desvio: string;
+  acao_corretiva: string;
+  responsavel: string;
+  prazo: string;
+}
+
+export function novoItemPlanoDesenvolvimento(parcial: Partial<ItemPlanoDesenvolvimento> = {}): ItemPlanoDesenvolvimento {
+  return {
+    id: Math.random().toString(36).slice(2, 10),
+    desvio: '',
+    acao_corretiva: '',
+    responsavel: '',
+    prazo: '',
+    ...parcial,
+  };
+}
+
+export function limparPlanoDesenvolvimento(itens: ItemPlanoDesenvolvimento[] | null | undefined): ItemPlanoDesenvolvimento[] {
+  return (itens || [])
+    .map(i => ({
+      id: i.id || Math.random().toString(36).slice(2, 10),
+      desvio: (i.desvio || '').trim(),
+      acao_corretiva: (i.acao_corretiva || '').trim(),
+      responsavel: (i.responsavel || '').trim(),
+      prazo: (i.prazo || '').trim(),
+    }))
+    .filter(i => i.desvio || i.acao_corretiva || i.responsavel || i.prazo);
+}
+
+export function formatarResumoPlanoDesenvolvimento(itens: ItemPlanoDesenvolvimento[] | null | undefined): string {
+  const validos = limparPlanoDesenvolvimento(itens);
+  if (validos.length === 0) return '';
+  return validos
+    .map((p, idx) => {
+      const prazoFmt = p.prazo && /^\d{4}-\d{2}-\d{2}$/.test(p.prazo)
+        ? p.prazo.split('-').reverse().join('/')
+        : p.prazo;
+      const meta = [p.responsavel ? `Resp.: ${p.responsavel}` : '', prazoFmt ? `Prazo: ${prazoFmt}` : '']
+        .filter(Boolean)
+        .join(' | ');
+      const corpo = [p.desvio, p.acao_corretiva].filter(Boolean).join(' -> ');
+      return `${idx + 1}. ${corpo}${meta ? ` (${meta})` : ''}`;
+    })
+    .join('\n');
+}
 
 export interface OpcaoFrm { valor: number; rotulo: string; nota: number }
 export interface QuestaoFrm { id: string; texto: string; peso: number; opcoes: OpcaoFrm[] }
@@ -369,7 +454,65 @@ export const FRM_SUP_0005: CriterioFrm[] = [
   },
 ];
 
+/** Pesos e notas por opção exatamente como na planilha do FRM.SUP-0003 Rev. 01 (Serviços). */
+export const FRM_SUP_0003: CriterioFrm[] = [
+  {
+    id: 'CUSTO', titulo: '1. Custo', rotuloCurto: 'Custo', peso: 0.10, questoes: [
+      { id: '1.1', texto: 'Houve divergência entre o preço informado na Nota Fiscal e o Pedido de compra?', peso: 0.5, opcoes: SIM_RUIM },
+      { id: '1.2', texto: 'O fornecedor solicitou reajustes não acordados com o negociador ao longo do fornecimento?', peso: 0.5, opcoes: SIM_RUIM },
+    ],
+  },
+  {
+    id: 'PRAZO', titulo: '2. Confiabilidade de prazo', rotuloCurto: 'Prazo', peso: 0.10, questoes: [
+      { id: '2.1', texto: 'O fornecedor causou algum atraso no cronograma por conta de retrabalho ou má execução do serviço?', peso: 1, opcoes: SIM_RUIM },
+    ],
+  },
+  {
+    id: 'ATENDIMENTO', titulo: '3. Atendimento e gerenciamento', rotuloCurto: 'Atend.', peso: 0.20, questoes: [
+      { id: '3.1', texto: 'O fornecedor teve presteza e flexibilidade para se adequar no atendimento às solicitações?', peso: 0.3, opcoes: SIM_BOM },
+      { id: '3.2', texto: 'Foi necessária supervisão adicional para a execução dos serviços de forma correta e dentro do cronograma?', peso: 0.3, opcoes: SIM_RUIM },
+      { id: '3.3', texto: 'O fornecedor apresentou todos os documentos solicitados no prazo e qualidade requeridos?', peso: 0.4, opcoes: SIM_BOM },
+    ],
+  },
+  {
+    id: 'QUALIDADE', titulo: '4. Qualidade', rotuloCurto: 'Qualidade', peso: 0.20, questoes: [
+      { id: '4.1', texto: 'Este fornecedor executou o serviço conforme as especificações previstas no contrato?', peso: 0.3, opcoes: SIM_BOM },
+      { id: '4.2', texto: 'O fornecedor entregou os documentos e certificações de qualidade solicitadas pela obra de forma adequada e no prazo?', peso: 0.3, opcoes: SIM_BOM },
+      { id: '4.3', texto: 'O fornecedor atendeu, verificou e tratou de forma efetiva eventuais não conformidades?', peso: 0.4, opcoes: SIM_BOM_NA },
+    ],
+  },
+  {
+    id: 'MEIO_AMBIENTE', titulo: '5. Meio ambiente', rotuloCurto: 'Meio Ambiente', peso: 0.10, questoes: [
+      { id: '5.1', texto: 'O fornecedor entregou os documentos necessários que asseguram os requisitos ambientais de seu fornecimento?', peso: 1, opcoes: SIM_BOM_NA },
+    ],
+  },
+  {
+    id: 'SMS', titulo: '6. Saúde e segurança (SMS)', rotuloCurto: 'SMS', peso: 0.10, questoes: [
+      { id: '6.1', texto: 'O fornecedor entregou os documentos necessários para assegurar os requisitos de saúde e segurança de seu fornecimento?', peso: 1, opcoes: SIM_BOM_NA },
+    ],
+  },
+  {
+    id: 'RESP_SOCIAL', titulo: '7. Responsabilidade social', rotuloCurto: 'RS', peso: 0.10, questoes: [
+      { id: '7.1', texto: 'O fornecedor atendeu nossos requisitos presentes no Termo de Compromisso de Responsabilidade Social?', peso: 1, opcoes: SIM_BOM },
+    ],
+  },
+  {
+    id: 'CONDUTA', titulo: '8. Conduta ética', rotuloCurto: 'Conduta Ética', peso: 0.10, questoes: [
+      { id: '8.1', texto: 'O fornecedor agiu de forma a atender nosso Código de Ética e Conduta em 100% de suas atividades?', peso: 1, opcoes: SIM_BOM },
+    ],
+  },
+];
+
+export function criteriosDoFrm(tipo: TipoAvaliacaoFrm = 'MATERIAIS'): CriterioFrm[] {
+  return tipo === 'SERVICOS' ? FRM_SUP_0003 : FRM_SUP_0005;
+}
+
+export function questoesDoFrm(tipo: TipoAvaliacaoFrm = 'MATERIAIS'): QuestaoFrm[] {
+  return criteriosDoFrm(tipo).flatMap(c => c.questoes);
+}
+
 export const QUESTOES_FRM: QuestaoFrm[] = FRM_SUP_0005.flatMap(c => c.questoes);
+export const QUESTOES_FRM_SERVICOS: QuestaoFrm[] = FRM_SUP_0003.flatMap(c => c.questoes);
 
 export type RespostasFrm = Record<string, number>;
 
@@ -385,11 +528,13 @@ export interface NotaFrm {
 }
 
 /** Nota final = Σ critério.peso × Σ questão.peso × nota da opção (igual à planilha). */
-export function calcularNotaFrm(respostas: RespostasFrm): NotaFrm {
+export function calcularNotaFrm(respostas: RespostasFrm, tipo: TipoAvaliacaoFrm = 'MATERIAIS'): NotaFrm {
+  const criterios = criteriosDoFrm(tipo);
+  const questoes = questoesDoFrm(tipo);
   const porCriterio: Record<string, number> = {};
   const porQuestao: Record<string, number> = {};
   let respondidas = 0;
-  for (const c of FRM_SUP_0005) {
+  for (const c of criterios) {
     let soma = 0;
     for (const q of c.questoes) {
       const opcao = q.opcoes.find(o => o.valor === respostas[q.id]);
@@ -401,7 +546,7 @@ export function calcularNotaFrm(respostas: RespostasFrm): NotaFrm {
     porCriterio[c.id] = arred(c.peso * soma);
   }
   const notaFinal = arred(Object.values(porCriterio).reduce((a, b) => a + b, 0));
-  return { porCriterio, porQuestao, notaFinal, respondidas, total: QUESTOES_FRM.length, completo: respondidas === QUESTOES_FRM.length };
+  return { porCriterio, porQuestao, notaFinal, respondidas, total: questoes.length, completo: respondidas === questoes.length };
 }
 
 const arred = (n: number) => Math.round(n * 10000) / 10000;
@@ -459,7 +604,7 @@ export interface BaseSugestaoFrm {
 /** Corte do 4.1 entre "Médio — até 5%" e "Alto — acima de 5%". */
 export const LIMITE_41 = 0.05;
 
-export function sugerirRespostasFrm(base: BaseSugestaoFrm): Record<string, SugestaoFrm> {
+export function sugerirRespostasFrm(base: BaseSugestaoFrm, tipo: TipoAvaliacaoFrm = 'MATERIAIS'): Record<string, SugestaoFrm> {
   const porQuestao = new Map<string, OcorrenciaResumo[]>();
   for (const o of base.ocorrencias) {
     const q = TIPO_POR_ID[o.tipo]?.questaoFrm;
@@ -474,6 +619,51 @@ export function sugerirRespostasFrm(base: BaseSugestaoFrm): Record<string, Suges
   const semOcorrencia = 'Nenhuma ocorrência registrada no período';
   const out: Record<string, SugestaoFrm> = {};
 
+  if (tipo === 'SERVICOS') {
+    for (const q of ['1.1', '1.2']) {
+      const ocs = lista(q);
+      out[q] = ocs.length ? { valor: 1, motivo: resumo(ocs) } : { valor: 2, motivo: semOcorrencia };
+    }
+    const atrasos = [
+      ...lista('2.1'),
+      ...lista('2.2'),
+      ...base.ocorrencias.filter(o =>
+        TIPO_POR_ID[o.tipo]?.questaoFrm !== '2.1'
+        && TIPO_POR_ID[o.tipo]?.questaoFrm !== '2.2'
+        && (o.impactos || []).some(i => i === 'ATRASO_PRODUCAO' || i === 'PARADA'),
+      ),
+    ];
+    out['2.1'] = atrasos.length ? { valor: 1, motivo: resumo(atrasos) } : { valor: 2, motivo: semOcorrencia };
+
+    const ocs31 = lista('3.1');
+    out['3.1'] = ocs31.length ? { valor: 2, motivo: resumo(ocs31) } : { valor: 1, motivo: semOcorrencia };
+    out['3.2'] = { valor: 2, motivo: 'Sem ocorrência — confirme se houve supervisão adicional' };
+
+    const docs = base.ocorrencias.filter(o => ['DOC_QUALIDADE', 'NF_INCOMPLETA', 'ENTREGA_SEM_DOCUMENTO', 'DOC_AMBIENTAL', 'DOC_SMS'].includes(o.tipo));
+    out['3.3'] = docs.length ? { valor: 2, motivo: resumo(docs) } : { valor: 1, motivo: semOcorrencia };
+
+    const escopo = [...lista('4.1'), ...lista('4.3')];
+    out['4.1'] = escopo.length ? { valor: 2, motivo: resumo(escopo) } : { valor: 1, motivo: semOcorrencia };
+
+    const ocs42 = lista('4.2');
+    out['4.2'] = ocs42.length ? { valor: 2, motivo: resumo(ocs42) } : { valor: 1, motivo: semOcorrencia };
+
+    out['4.3'] = base.ocorrencias.length > 0
+      ? { valor: 1, motivo: 'Houve ocorrências no período — confirme se foram tratadas de forma efetiva' }
+      : { valor: 3, motivo: semOcorrencia };
+
+    for (const q of ['5.1', '6.1']) {
+      const ocs = lista(q);
+      out[q] = ocs.length ? { valor: 2, motivo: resumo(ocs) } : { valor: 3, motivo: 'Sem ocorrência — confirme se o serviço exige documento' };
+    }
+    for (const q of ['7.1', '8.1']) {
+      const ocs = lista(q);
+      out[q] = ocs.length ? { valor: 2, motivo: resumo(ocs) } : { valor: 1, motivo: semOcorrencia };
+    }
+    return out;
+  }
+
+  // FRM.SUP-0005 (Materiais)
   // Perguntas em que "Sim" é ruim (1 = Sim, 2 = Não)
   for (const q of ['1.1', '1.2', '2.1']) {
     const ocs = lista(q);
@@ -522,9 +712,15 @@ export interface LinhaPainel {
   fornecedor_codigo: string | null;
   fornecedor_nome: string;
   cnpj: string | null;
+  segmento?: SegmentoFornecedor;
   pedidos: number;
   itens: number;
   valor: number;
+  pedidos_materiais?: number;
+  valor_materiais?: number;
+  pedidos_servicos?: number;
+  valor_servicos?: number;
+  contratos?: number;
   itens_entregues: number;
   itens_no_prazo: number;
   registros: number;
@@ -538,6 +734,29 @@ export interface LinhaPainel {
   frm_nota: number | null;
   frm_data: string | null;
   frm_decisao: DecisaoFrm | null;
+  frm_tipo?: TipoAvaliacaoFrm | null;
+  frm_mat_codigo?: string | null;
+  frm_mat_nota?: number | null;
+  frm_mat_data?: string | null;
+  frm_mat_decisao?: DecisaoFrm | null;
+  frm_srv_codigo?: string | null;
+  frm_srv_nota?: number | null;
+  frm_srv_data?: string | null;
+  frm_srv_decisao?: DecisaoFrm | null;
+}
+
+/** Atua em Materiais (tem PO de material ou sem pedidos de serviço/contrato). */
+export function atuaEmMateriais(l: Pick<LinhaPainel, 'pedidos' | 'pedidos_materiais' | 'segmento'>): boolean {
+  if (l.pedidos_materiais != null) return l.pedidos_materiais > 0;
+  return l.segmento !== 'SERVICOS' && l.pedidos > 0;
+}
+
+/** Atua em Serviços / Contratos (tem PO ZP06, PO com contrato ou contrato vigente na ME3N). */
+export function atuaEmServicos(l: Pick<LinhaPainel, 'pedidos_servicos' | 'contratos' | 'segmento'>): boolean {
+  if (l.pedidos_servicos != null || l.contratos != null) {
+    return (l.pedidos_servicos || 0) > 0 || (l.contratos || 0) > 0;
+  }
+  return l.segmento === 'SERVICOS' || l.segmento === 'AMBOS';
 }
 
 /** OTD em fração (0–1) ou null quando não há item entregue com data prometida. */

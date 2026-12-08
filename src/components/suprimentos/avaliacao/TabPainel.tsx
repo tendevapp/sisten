@@ -14,13 +14,13 @@ import {
 } from '../../ui/DataTable';
 import { useToast } from '../../ui/Toast';
 import {
-  CATEGORIA_POR_ID, faixaDaNota, normalizarBusca, otd, subtrairMeses, taxaPedidosComOcorrencia,
-  type CategoriaOcorrencia, type LinhaPainel,
+  CATEGORIA_POR_ID, META_FRM, atuaEmMateriais, atuaEmServicos, faixaDaNota, normalizarBusca, otd, subtrairMeses, taxaPedidosComOcorrencia,
+  type CategoriaOcorrencia, type LinhaPainel, type SegmentoFornecedor,
 } from '../../../lib/avaliacaoFornecedores';
 import { carregarPainel, type FornecedorOpcao } from '../../../lib/avaliacaoFornecedoresApi';
 import { formatBRLCompacto, formatInt } from '../../../lib/format';
 import { formatarDataBR, hojeISO } from '../../../lib/fichaEpi';
-import { Chip, Estrelas, inputCls } from './ui';
+import { Chip, Estrelas, Etiqueta, inputCls } from './ui';
 
 type Coluna = 'fornecedor' | 'pedidos' | 'itens' | 'valor' | 'otd' | 'ocorrencias' | 'taxa' | 'estrelas' | 'frm';
 
@@ -49,6 +49,7 @@ export default function TabPainel({
   const [carregando, setCarregando] = useState(false);
   const [busca, setBusca] = useState('');
   const [soComOcorrencia, setSoComOcorrencia] = useState(false);
+  const [filtroSeg, setFiltroSeg] = useState<'TODOS' | 'MATERIAIS' | 'SERVICOS'>('TODOS');
   const [ordem, setOrdem] = useState<{ col: Coluna; dir: SortDir }>({ col: 'ocorrencias', dir: 'desc' });
 
   useEffect(() => {
@@ -67,6 +68,8 @@ export default function TabPainel({
   const visiveis = useMemo(() => {
     const t = normalizarBusca(busca);
     const lista = linhas.filter(l => {
+      if (filtroSeg === 'MATERIAIS' && !atuaEmMateriais(l)) return false;
+      if (filtroSeg === 'SERVICOS' && !atuaEmServicos(l)) return false;
       if (soComOcorrencia && l.ocorrencias === 0) return false;
       if (t && !normalizarBusca(`${l.fornecedor_nome} ${l.fornecedor_codigo} ${l.cnpj}`).includes(t)) return false;
       return true;
@@ -78,18 +81,34 @@ export default function TabPainel({
       const cmp = typeof va === 'string' ? va.localeCompare(vb as string, 'pt-BR') : (va as number) - (vb as number);
       return cmp * sinal || b.valor - a.valor;
     });
-  }, [linhas, busca, soComOcorrencia, ordem]);
+  }, [linhas, busca, soComOcorrencia, filtroSeg, ordem]);
+
+  const contSeg = useMemo(() => ({
+    materiais: linhas.filter(l => atuaEmMateriais(l)).length,
+    servicos: linhas.filter(l => atuaEmServicos(l)).length,
+  }), [linhas]);
 
   const totais = useMemo(() => ({
-    fornecedores: linhas.filter(l => l.pedidos > 0).length,
-    itens: linhas.reduce((s, l) => s + l.itens, 0),
-    ocorrencias: linhas.reduce((s, l) => s + l.ocorrencias, 0),
-    comOcorrencia: linhas.filter(l => l.ocorrencias > 0).length,
-  }), [linhas]);
+    fornecedores: visiveis.filter(l => l.pedidos > 0 || (l.contratos || 0) > 0).length,
+    itens: visiveis.reduce((s, l) => s + l.itens, 0),
+    ocorrencias: visiveis.reduce((s, l) => s + l.ocorrencias, 0),
+    comOcorrencia: visiveis.filter(l => l.ocorrencias > 0).length,
+  }), [visiveis]);
 
   const ordenar = (col: string) =>
     setOrdem(o => (o.col === col ? { col: col as Coluna, dir: o.dir === 'asc' ? 'desc' : 'asc' } : { col: col as Coluna, dir: col === 'fornecedor' ? 'asc' : 'desc' }));
-  const forn = (l: LinhaPainel): FornecedorOpcao => ({ fornecedor_codigo: l.fornecedor_codigo, fornecedor_nome: l.fornecedor_nome, cnpj: l.cnpj });
+  const forn = (l: LinhaPainel): FornecedorOpcao => ({
+    fornecedor_codigo: l.fornecedor_codigo,
+    fornecedor_nome: l.fornecedor_nome,
+    cnpj: l.cnpj,
+    segmento: l.segmento,
+  });
+
+  const badgeSegmento = (seg?: SegmentoFornecedor) => {
+    if (seg === 'SERVICOS') return <Etiqueta cor={META_FRM.SERVICOS.cor}>Serviços</Etiqueta>;
+    if (seg === 'AMBOS') return <Etiqueta cor="#0891b2">Mat. + Serv.</Etiqueta>;
+    return <Etiqueta cor={META_FRM.MATERIAIS.cor}>Materiais</Etiqueta>;
+  };
 
   return (
     <div className="space-y-3">
@@ -107,6 +126,11 @@ export default function TabPainel({
           <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Fornecedor, código SAP, CNPJ…" className={`${inputCls} pl-9`} />
         </label>
         <Chip compacto ativo={soComOcorrencia} onClick={() => setSoComOcorrencia(v => !v)}>Só com ocorrência</Chip>
+        <div className="flex flex-wrap items-center gap-1">
+          <Chip compacto ativo={filtroSeg === 'TODOS'} onClick={() => setFiltroSeg('TODOS')}>Todos ({linhas.length})</Chip>
+          <Chip compacto cor={META_FRM.MATERIAIS.cor} ativo={filtroSeg === 'MATERIAIS'} onClick={() => setFiltroSeg('MATERIAIS')}>Materiais ({contSeg.materiais})</Chip>
+          <Chip compacto cor={META_FRM.SERVICOS.cor} ativo={filtroSeg === 'SERVICOS'} onClick={() => setFiltroSeg('SERVICOS')}>Serviços/Contratos ({contSeg.servicos})</Chip>
+        </div>
         {carregando && <Loader2 className="h-4 w-4 animate-spin" style={{ color: 'var(--ink-muted)' }} />}
       </div>
       <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
@@ -121,9 +145,12 @@ export default function TabPainel({
           <TableCards>
             {visiveis.slice(0, 300).map(l => (
               <TableCardRow key={l.chave} onClick={() => onFornecedor(forn(l))} accent={l.ocorrencias ? '#d97706' : undefined}>
-                <div className="text-sm font-bold" style={{ color: 'var(--ink-primary)' }}>{l.fornecedor_nome}</div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-sm font-bold truncate" style={{ color: 'var(--ink-primary)' }}>{l.fornecedor_nome}</div>
+                  {badgeSegmento(l.segmento)}
+                </div>
                 <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                  {formatInt(l.pedidos)} PO · {formatInt(l.itens)} itens · {formatBRLCompacto(l.valor)} · OTD {pct(otd(l))}
+                  {formatInt(l.pedidos)} PO{(l.contratos || 0) > 0 ? ` · ${formatInt(l.contratos || 0)} contr.` : ''} · {formatInt(l.itens)} itens · {formatBRLCompacto(l.valor)} · OTD {pct(otd(l))}
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold" style={{ color: l.ocorrencias ? '#b45309' : 'var(--ink-muted)' }}>{l.ocorrencias} ocorrência(s)</span>
@@ -158,7 +185,11 @@ export default function TabPainel({
                           <button type="button" className="font-semibold hover:underline text-left" style={{ color: 'var(--ink-primary)' }} onClick={e => { e.stopPropagation(); onFornecedor(forn(l)); }}>
                             {l.fornecedor_nome}
                           </button>
-                          <div className="font-mono text-[10px]" style={{ color: 'var(--ink-muted)' }}>{l.fornecedor_codigo}</div>
+                          <div className="mt-0.5 flex items-center gap-1.5">
+                            <span className="font-mono text-[10px]" style={{ color: 'var(--ink-muted)' }}>{l.fornecedor_codigo || '—'}</span>
+                            {badgeSegmento(l.segmento)}
+                            {(l.contratos || 0) > 0 && <span className="text-[10px]" style={{ color: 'var(--ink-muted)' }}>{l.contratos} contr.</span>}
+                          </div>
                         </Td>
                         <Td align="right" numeric>{formatInt(l.pedidos)}</Td>
                         <Td align="right" numeric>{formatInt(l.itens)}</Td>
@@ -171,12 +202,31 @@ export default function TabPainel({
                         <Td align="right" numeric>{pct(taxa)}</Td>
                         <Td>{l.estrelas_media != null ? <Estrelas valor={l.estrelas_media} tamanho="sm" /> : <span style={{ color: 'var(--ink-muted)' }}>—</span>}</Td>
                         <Td>
-                          {l.frm_nota != null ? (
-                            <span className="whitespace-nowrap">
-                              <b style={{ color: faixaDaNota(l.frm_nota).cor }}>{pct(l.frm_nota)}</b>
-                              <span className="ml-1 text-[10px]" style={{ color: 'var(--ink-muted)' }}>{formatarDataBR(l.frm_data)}</span>
-                            </span>
-                          ) : <span style={{ color: 'var(--ink-muted)' }}>—</span>}
+                          {(() => {
+                            const notaExibir = filtroSeg === 'MATERIAIS'
+                              ? l.frm_mat_nota
+                              : filtroSeg === 'SERVICOS'
+                                ? l.frm_srv_nota
+                                : l.frm_nota;
+                            const dataExibir = filtroSeg === 'MATERIAIS'
+                              ? l.frm_mat_data
+                              : filtroSeg === 'SERVICOS'
+                                ? l.frm_srv_data
+                                : l.frm_data;
+                            const tipoExibir = filtroSeg === 'MATERIAIS'
+                              ? 'MATERIAIS'
+                              : filtroSeg === 'SERVICOS'
+                                ? 'SERVICOS'
+                                : l.frm_tipo;
+                            if (notaExibir == null) return <span style={{ color: 'var(--ink-muted)' }}>—</span>;
+                            return (
+                              <span className="whitespace-nowrap">
+                                <b style={{ color: faixaDaNota(notaExibir).cor }}>{pct(notaExibir)}</b>
+                                {tipoExibir && <span className="ml-1 font-mono text-[9px]" style={{ color: META_FRM[tipoExibir].cor }}>{tipoExibir === 'SERVICOS' ? '0003' : '0005'}</span>}
+                                <span className="ml-1 text-[10px]" style={{ color: 'var(--ink-muted)' }}>{formatarDataBR(dataExibir)}</span>
+                              </span>
+                            );
+                          })()}
                         </Td>
                       </Tr>
                     );

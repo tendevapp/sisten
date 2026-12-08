@@ -11,8 +11,16 @@
  */
 
 import { supabase } from '../db/supabaseClient';
-import type {
-  DecisaoFrm, ItemOcorrencia, LinhaPainel, RefPendencia, RespostasFrm,
+import {
+  limparPlanoDesenvolvimento,
+  type DecisaoFrm,
+  type ItemOcorrencia,
+  type ItemPlanoDesenvolvimento,
+  type LinhaPainel,
+  type RefPendencia,
+  type RespostasFrm,
+  type SegmentoFornecedor,
+  type TipoAvaliacaoFrm,
 } from './avaliacaoFornecedores';
 
 const tabOc = () => (supabase.from as any)('sup_aval_ocorrencias');
@@ -30,6 +38,8 @@ export interface FornecedorOpcao {
   cnpj: string | null;
   pedidos?: number;
   ultimo_pedido?: string | null;
+  contratos?: number;
+  segmento?: SegmentoFornecedor;
 }
 
 export interface PedidoFornecedor {
@@ -78,7 +88,7 @@ export interface AvaliacaoFrm {
   codigo: string | null;
   data_avaliacao: string;
   periodo_meses: number;
-  tipo: 'MATERIAIS';
+  tipo: TipoAvaliacaoFrm;
   fornecedor_codigo: string | null;
   fornecedor_nome: string;
   fornecedor_cnpj: string | null;
@@ -89,6 +99,7 @@ export interface AvaliacaoFrm {
   classificacao: string;
   decisao: DecisaoFrm;
   justificativa_final: string | null;
+  plano_desenvolvimento?: ItemPlanoDesenvolvimento[];
   resp_avaliacao: string | null;
   resumo_periodo: ResumoPeriodoFrm;
   criado_por: string | null;
@@ -131,7 +142,12 @@ export interface SugestaoRegistro {
 export async function buscarFornecedores(termo: string): Promise<FornecedorOpcao[]> {
   const { data, error } = await rpc('sup_aval_buscar_fornecedores', { p_termo: termo, p_limite: 20 });
   if (error) throw new Error(error.message);
-  return (data || []) as FornecedorOpcao[];
+  return ((data || []) as any[]).map(f => ({
+    ...f,
+    pedidos: Number(f.pedidos) || 0,
+    contratos: Number(f.contratos) || 0,
+    segmento: (f.segmento as SegmentoFornecedor) || 'MATERIAIS',
+  })) as FornecedorOpcao[];
 }
 
 export async function listarPedidos(filtro: { fornecedorCodigo?: string | null; po?: string | null }): Promise<PedidoFornecedor[]> {
@@ -215,8 +231,17 @@ export async function dispensarSugestao(s: SugestaoRegistro, motivo: string, usu
 }
 
 // ---------------------------------------------------------------------------
-// FRM.SUP-0005
+// FRM.SUP-0005 (Materiais) e FRM.SUP-0003 (Serviços e Contratos)
 // ---------------------------------------------------------------------------
+
+function normalizarAvaliacaoFrm(raw: any): AvaliacaoFrm {
+  return {
+    ...raw,
+    tipo: raw.tipo === 'SERVICOS' ? 'SERVICOS' : 'MATERIAIS',
+    nota_final: Number(raw.nota_final),
+    plano_desenvolvimento: Array.isArray(raw.plano_desenvolvimento) ? raw.plano_desenvolvimento : [],
+  } as AvaliacaoFrm;
+}
 
 export async function listarAvaliacoesFrm(): Promise<AvaliacaoFrm[]> {
   const { data, error } = await tabFrm()
@@ -226,17 +251,26 @@ export async function listarAvaliacoesFrm(): Promise<AvaliacaoFrm[]> {
     .order('created_at', { ascending: false })
     .limit(1000);
   if (error) throw new Error(error.message);
-  return ((data || []) as AvaliacaoFrm[]).map(a => ({ ...a, nota_final: Number(a.nota_final) }));
+  return ((data || []) as any[]).map(normalizarAvaliacaoFrm);
 }
 
 export async function criarAvaliacaoFrm(input: NovaAvaliacaoFrm): Promise<AvaliacaoFrm> {
-  const { data, error } = await tabFrm().insert({ ...input, id: crypto.randomUUID() }).select().single();
+  const payload = {
+    ...input,
+    id: crypto.randomUUID(),
+    plano_desenvolvimento: limparPlanoDesenvolvimento(input.plano_desenvolvimento),
+  };
+  const { data, error } = await tabFrm().insert(payload).select().single();
   if (error) throw new Error(error.message);
-  return { ...(data as AvaliacaoFrm), nota_final: Number((data as AvaliacaoFrm).nota_final) };
+  return normalizarAvaliacaoFrm(data);
 }
 
 export async function atualizarAvaliacaoFrm(id: string, input: NovaAvaliacaoFrm): Promise<void> {
-  const { error } = await tabFrm().update(input).eq('id', id);
+  const payload = {
+    ...input,
+    plano_desenvolvimento: limparPlanoDesenvolvimento(input.plano_desenvolvimento),
+  };
+  const { error } = await tabFrm().update(payload).eq('id', id);
   if (error) throw new Error(error.message);
 }
 
@@ -249,26 +283,42 @@ export async function excluirAvaliacaoFrm(id: string, por: string): Promise<void
 // Painel
 // ---------------------------------------------------------------------------
 
-export async function carregarPainel(inicio: string, fim: string, fornecedorCodigo?: string | null): Promise<LinhaPainel[]> {
+export async function carregarPainel(
+  inicio: string,
+  fim: string,
+  fornecedorCodigo?: string | null,
+  tipo?: TipoAvaliacaoFrm | null,
+): Promise<LinhaPainel[]> {
   const { data, error } = await rpc('sup_aval_painel', {
     p_inicio: inicio,
     p_fim: fim,
     p_fornecedor_codigo: fornecedorCodigo || null,
+    p_tipo: tipo || null,
   });
   if (error) throw new Error(error.message);
   const n = (v: unknown) => Number(v) || 0;
+  const optNum = (v: unknown) => (v == null ? null : Number(v));
   return ((data || []) as any[]).map(l => ({
     ...l,
+    segmento: (l.segmento as SegmentoFornecedor) || 'MATERIAIS',
     pedidos: n(l.pedidos),
     itens: n(l.itens),
     valor: n(l.valor),
+    pedidos_materiais: n(l.pedidos_materiais),
+    valor_materiais: n(l.valor_materiais),
+    pedidos_servicos: n(l.pedidos_servicos),
+    valor_servicos: n(l.valor_servicos),
+    contratos: n(l.contratos),
     itens_entregues: n(l.itens_entregues),
     itens_no_prazo: n(l.itens_no_prazo),
     registros: n(l.registros),
     ocorrencias: n(l.ocorrencias),
     pedidos_com_ocorrencia: n(l.pedidos_com_ocorrencia),
-    estrelas_media: l.estrelas_media == null ? null : Number(l.estrelas_media),
-    frm_nota: l.frm_nota == null ? null : Number(l.frm_nota),
+    estrelas_media: optNum(l.estrelas_media),
+    frm_nota: optNum(l.frm_nota),
+    frm_tipo: l.frm_tipo === 'SERVICOS' ? 'SERVICOS' : l.frm_tipo === 'MATERIAIS' ? 'MATERIAIS' : null,
+    frm_mat_nota: optNum(l.frm_mat_nota),
+    frm_srv_nota: optNum(l.frm_srv_nota),
     por_categoria: l.por_categoria || {},
     por_tipo: l.por_tipo || {},
   })) as LinhaPainel[];

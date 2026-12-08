@@ -216,7 +216,14 @@ export function BuscaFornecedor({
                   {o.fornecedor_codigo}{o.cnpj ? ` · ${formatarCnpj(o.cnpj)}` : ''}
                 </span>
               </span>
-              <span className="shrink-0 text-[11px]" style={{ color: 'var(--ink-muted)' }}>{o.pedidos ? `${o.pedidos} PO` : ''}</span>
+              <span className="shrink-0 text-right text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                {o.segmento === 'SERVICOS' ? (
+                  <span className="inline-block rounded-full px-1.5 py-0.5 text-[10px] font-bold mr-1" style={{ color: '#7c3aed', background: 'color-mix(in srgb, #7c3aed 12%, transparent)' }}>Serviços</span>
+                ) : o.segmento === 'AMBOS' ? (
+                  <span className="inline-block rounded-full px-1.5 py-0.5 text-[10px] font-bold mr-1" style={{ color: '#0891b2', background: 'color-mix(in srgb, #0891b2 12%, transparent)' }}>Mat. + Serv.</span>
+                ) : null}
+                {[o.pedidos ? `${o.pedidos} PO` : '', o.contratos ? `${o.contratos} contr.` : ''].filter(Boolean).join(' · ')}
+              </span>
             </button>
           ))}
           {usarDigitado && !carregando && (
