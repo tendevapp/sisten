@@ -22,8 +22,15 @@ const QUALIDADE = 0.7;
 /** Teto do arquivo de origem. Acima disso o navegador trava para decodificar. */
 export const TAMANHO_MAXIMO_BYTES = 10 * 1024 * 1024;
 
-/** Quantos anexos cabem por item de compra / por solicitação de cadastro SAP. */
+/** Quantos anexos cabem por item de compra / por solicitação de cadastro SAP (item). */
 export const MAX_ANEXOS = 3;
+
+/** Solicitação de cadastro/atualização de fornecedor (documentação cadastral completa). */
+export const MAX_ANEXOS_CADASTRO_FORNECEDOR = 10;
+
+export function limiteAnexosCadastroSap(registrationType?: string | null): number {
+  return registrationType === 'Fornecedor' ? MAX_ANEXOS_CADASTRO_FORNECEDOR : MAX_ANEXOS;
+}
 
 const TIPO_PDF = 'application/pdf';
 

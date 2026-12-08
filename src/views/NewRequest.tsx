@@ -27,7 +27,7 @@ import { buscarMateriais, resumoSinais, ehCodigoSapInativo, type MaterialResulta
 import { AttachmentPicker, AttachmentGallery } from '../components/ui/Attachments';
 import { SinalChips } from '../components/ui/SinalChips';
 import MaterialSearchModal from '../components/MaterialSearchModal';
-import { PreparedAttachment } from '../lib/imageCompression';
+import { PreparedAttachment, limiteAnexosCadastroSap } from '../lib/imageCompression';
 import { novoItemId } from '../lib/ids';
 import {
   consultarCnpj, formatarCnpj, formatarCpf, cpfValido,
@@ -3394,7 +3394,7 @@ export default function NewRequest({ user, onNavigate }: NewRequestProps) {
                 <label className={labelClass} style={labelStyle}>
                   {registrationType === 'Item'
                     ? 'Fotos do item, etiqueta ou ficha técnica'
-                    : 'Cartão CNPJ, catálogo ou documento do fornecedor'}
+                    : 'Cartão CNPJ, catálogo ou documentos do fornecedor (até 10 arquivos)'}
                 </label>
                 {editandoId && (
                   <div className="mb-2">
@@ -3407,6 +3407,7 @@ export default function NewRequest({ user, onNavigate }: NewRequestProps) {
                 <AttachmentPicker
                   value={sapAttachments}
                   onChange={setSapAttachments}
+                  max={limiteAnexosCadastroSap(registrationType)}
                   label="Anexar imagem ou PDF"
                 />
               </div>

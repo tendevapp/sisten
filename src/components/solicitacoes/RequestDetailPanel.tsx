@@ -25,7 +25,7 @@ import {
 import { localDb } from '../../db/localDb';
 import { Profile, Request, RequestComment, RequestItem, RequestStatus, Sector } from '../../types';
 import { AttachmentGallery, AttachmentPicker } from '../ui/Attachments';
-import { PreparedAttachment } from '../../lib/imageCompression';
+import { MAX_ANEXOS, PreparedAttachment, limiteAnexosCadastroSap } from '../../lib/imageCompression';
 import { SinalChips } from '../ui/SinalChips';
 import { buscarMateriais, resumoSinais, type SinalChip } from '../../lib/materiais';
 import PdfPreviewModal from '../ui/PdfPreviewModal';
@@ -955,7 +955,12 @@ export default function RequestDetailPanel({
 
             {request.status !== 'resolvido' && request.status !== 'fechado' && (
               <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--hairline)' }}>
-                <AttachmentPicker value={anexosPendentes} onChange={setAnexosPendentes} disabled={enviandoAnexo} />
+                <AttachmentPicker
+                  value={anexosPendentes}
+                  onChange={setAnexosPendentes}
+                  max={request.type === 'cadastro_sap' ? limiteAnexosCadastroSap(request.registration_type) : MAX_ANEXOS}
+                  disabled={enviandoAnexo}
+                />
                 {anexosPendentes.length > 0 && (
                   <button
                     type="button"

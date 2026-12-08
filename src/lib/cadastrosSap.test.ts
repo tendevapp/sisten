@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { localDb } from '../db/localDb';
 import { Request } from '../types';
+import { MAX_ANEXOS, MAX_ANEXOS_CADASTRO_FORNECEDOR, limiteAnexosCadastroSap } from './imageCompression';
 
 describe('Cadastros SAP — Atualização de Fornecedor e Código de Resposta', () => {
   beforeEach(() => {
@@ -311,6 +312,13 @@ describe('Cadastros SAP — Atualização de Fornecedor e Código de Resposta', 
 
     (localDb as any).purgeLegacyDemoRequests();
     expect(localDb.getRequests().length).toBe(0);
+  });
+
+  it('permite ate 10 anexos no cadastro de fornecedor e mantem 3 para item', () => {
+    expect(MAX_ANEXOS_CADASTRO_FORNECEDOR).toBe(10);
+    expect(limiteAnexosCadastroSap('Fornecedor')).toBe(10);
+    expect(limiteAnexosCadastroSap('Item')).toBe(MAX_ANEXOS);
+    expect(limiteAnexosCadastroSap(undefined)).toBe(MAX_ANEXOS);
   });
 });
 
