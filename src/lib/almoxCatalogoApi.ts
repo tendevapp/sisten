@@ -161,7 +161,8 @@ export interface SalvarItemCatalogoPayload {
  * - 0105 (Transferência Produção): material já transferido para o chão de fábrica;
  * - 0006 (Inventário): ajuste sistêmico do estoque;
  * - 0090 (CAPS): depósito virtual de faturamento dos tramos.
- * Nenhum deles é saldo físico disponível no almoxarifado.
+ * Nenhum deles é saldo físico disponível no almoxarifado. O 0300 (Segregados)
+ * também não soma, mas o item continua no catálogo: ver `ehDepositoSegregado`.
  */
 export const DEPOSITOS_EXCLUIDOS_SALDO_CATALOGO: ReadonlySet<string> = new Set(['0105', '0006', '0090']);
 

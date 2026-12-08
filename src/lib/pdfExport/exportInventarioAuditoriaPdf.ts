@@ -426,7 +426,7 @@ export async function gerarRelatorioInventarioAuditoriaPdf(
   w.drawSectionHeader('Notas de método');
   desenharParagrafo(w, 'Acuracidade = itens conferidos ÷ itens encerrados (conferidos + divergentes). Itens ainda em contagem (pendentes ou aguardando decisão) não entram até terem resultado.');
   desenharParagrafo(w, 'Contagem cega: o contador não vê o saldo do sistema. Cada item admite até 3 contagens; "Contagem lançada" mostra quantas contagens o item teve e o dia/mês em que foram registradas no SISTEN.');
-  desenharParagrafo(w, 'Cobertura do estoque = materiais da ZL0024 já contados ao menos uma vez, em qualquer inventário, sobre o total de materiais da posição atual - a mesma conta do Inventário Cíclico. Os depósitos 0105, 0006 e 0090 não entram no inventário.');
+  desenharParagrafo(w, 'Cobertura do estoque = materiais da ZL0024 já contados ao menos uma vez, em qualquer inventário, sobre o total de materiais da posição atual - a mesma conta do Inventário Cíclico. Os depósitos 0105, 0006, 0090 e 0300 não entram no inventário.');
   desenharParagrafo(w, 'Saldo e valor de estoque atual vêm da posição ZL0024 indicada no cabeçalho, somando as linhas do material no depósito. "Saldo cont." é o saldo do sistema no momento da contagem.');
   desenharParagrafo(w, 'Valor do erro considera apenas itens encerrados como divergentes. Valores com "~" são estimados (diferença x preço médio atual da ZL0024); os demais vêm da planilha de inventário importada.');
   if (r.conferidosComDiferenca > 0) {

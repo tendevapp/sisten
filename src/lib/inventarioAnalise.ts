@@ -426,7 +426,7 @@ export interface CoberturaAnalise {
  * Cobertura sobre a posição atual da ZL0024 — a MESMA conta do card do
  * Inventário Cíclico (`coberturaInventario`): o inventário conta o MATERIAL
  * (contado em um depósito, conta em todos onde ele tem saldo) e os depósitos
- * fora do inventário (0105/0006/0090) não entram. Antes era material ×
+ * fora do inventário (0105/0006/0090/0300) não entram. Antes era material ×
  * depósito com todos os depósitos, e a Análise mostrava 66% enquanto o card
  * mostrava 76% (02/12/2026).
  *

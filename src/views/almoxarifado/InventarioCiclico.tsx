@@ -792,7 +792,7 @@ function PainelCobertura({ cobertura, coberturaSisten, carregando, rotulo = 'Cob
         </div>
       )}
       <p className="mt-1 text-[10px]" style={{ color: 'var(--ink-muted)' }}>
-        Item = material na posição atual da ZL0024 (sem os depósitos 0105, 0006 e 0090); inventariado = contado ao menos uma vez{coberturaSisten ? ', no SISTEN ou na planilha importada' : ''}.
+        Item = material na posição atual da ZL0024 (sem os depósitos 0105, 0006, 0090 e 0300); inventariado = contado ao menos uma vez{coberturaSisten ? ', no SISTEN ou na planilha importada' : ''}.
       </p>
     </div>
   );
@@ -1062,7 +1062,7 @@ function ModalSelecaoItens({
       <ModalBody className="space-y-4">
         <div className="rounded-xl border p-3 text-xs" style={{ borderColor: 'var(--hairline)' }}>
           <strong>Seleção exclusiva por material</strong>
-          <p>O saldo comparado é a soma dos depósitos do material, sem 0105, 0006 e 0090. Ao marcar, o item fica reservado nesta seleção. Itens em outra seleção ou inventário em andamento não podem ser marcados. Ao fechar, a seleção é liberada; sem renovação, as reservas temporárias expiram em até 2 minutos.</p>
+          <p>O saldo comparado é a soma dos depósitos do material, sem 0105, 0006, 0090 e 0300. Ao marcar, o item fica reservado nesta seleção. Itens em outra seleção ou inventário em andamento não podem ser marcados. Ao fechar, a seleção é liberada; sem renovação, as reservas temporárias expiram em até 2 minutos.</p>
           {!reservas.pronto && !reservas.erro && <p role="status">Verificando disponibilidade…</p>}
           {reservas.erro && <p role="alert" className="text-rose-600">{reservas.erro}</p>}
           <button type="button" onClick={() => void reservas.atualizar()} disabled={reservas.ocupado} className="mt-1 font-bold underline">Atualizar disponibilidade</button>

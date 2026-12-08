@@ -183,9 +183,13 @@ export default function SituacaoMaterialResumo({ material, mostrarCabecalho = tr
         {saldoVisivel && dados.depositos.length > 0 && (
           <ul className="mt-2 flex flex-wrap gap-1.5">
             {dados.depositos.map(d => (
-              <li key={d.deposito} className="rounded-lg bg-slate-100 px-2 py-1 text-xs dark:bg-slate-800">
+              <li
+                key={d.deposito}
+                className={`rounded-lg px-2 py-1 text-xs ${d.segregado ? 'border border-dashed border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30' : 'bg-slate-100 dark:bg-slate-800'}`}
+              >
                 <span className="text-slate-500 dark:text-slate-400">{formatDeposito(d.deposito)}</span>{' '}
                 <span className="font-bold tabular-nums text-slate-800 dark:text-slate-100">{formatQtd(d.saldo)}</span>
+                {d.segregado && <span className="ml-1 font-semibold text-amber-800 dark:text-amber-300">· fora do saldo</span>}
               </li>
             ))}
           </ul>
@@ -193,7 +197,7 @@ export default function SituacaoMaterialResumo({ material, mostrarCabecalho = tr
         {/* Código da posição + onde fica no galpão, como no Gemba, para achar o item. */}
         {posicoes.length > 0 && (
           <ul className="mt-2 space-y-1">
-            {posicoes.map(({ posicao: p, saldo }) => {
+            {posicoes.map(({ posicao: p, saldo, segregado }) => {
               const lugar = descreverPosicao(p);
               return (
                 <li key={p} className="flex items-start gap-1.5 text-xs text-slate-600 dark:text-slate-300">
@@ -201,6 +205,7 @@ export default function SituacaoMaterialResumo({ material, mostrarCabecalho = tr
                   <span className="min-w-0 flex-1">
                     <span className="font-mono">{p}</span>
                     {lugar && <span className="block font-semibold text-slate-800 dark:text-slate-100">{lugar}</span>}
+                    {segregado && <span className="block text-[11px] font-semibold text-amber-800 dark:text-amber-300">Segregado — fora do saldo e do inventário</span>}
                   </span>
                   {saldoNaPosicao && saldo !== null && (
                     <span className={`shrink-0 font-bold tabular-nums ${saldo > 0 ? 'text-slate-800 dark:text-slate-100' : 'text-slate-500 dark:text-slate-400'}`}>

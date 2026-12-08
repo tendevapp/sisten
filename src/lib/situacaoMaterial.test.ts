@@ -70,8 +70,8 @@ describe('saldoPorPosicao', () => {
   it('saldo do depósito vai para a posição dele; posição do cadastro sem saldo fica 0', () => {
     expect(saldoPorPosicao({
       posicao_cadastro: '200.090200',
-      depositos: [{ deposito: '0300', saldo: 6, posicao: '200.SEGREG' }],
-    })).toEqual([{ posicao: '200.090200', saldo: 0 }, { posicao: '200.SEGREG', saldo: 6 }]);
+      depositos: [{ deposito: '0300', saldo: 6, posicao: '200.SEGREG', segregado: true }],
+    })).toEqual([{ posicao: '200.090200', saldo: 0 }, { posicao: '200.SEGREG', saldo: 6, segregado: true }]);
   });
 
   it('soma depósitos na mesma posição e põe depósito sem posição na única do cadastro', () => {
@@ -80,9 +80,9 @@ describe('saldoPorPosicao', () => {
       depositos: [
         { deposito: '0200', saldo: 4, posicao: '104.130218' },
         { deposito: '0201', saldo: 2, posicao: null },
-        { deposito: '0300', saldo: 1, posicao: '200.SEGREG' },
+        { deposito: '0300', saldo: 1, posicao: '200.SEGREG', segregado: true },
       ],
-    })).toEqual([{ posicao: '104.130218', saldo: 6 }, { posicao: '200.SEGREG', saldo: 1 }]);
+    })).toEqual([{ posicao: '104.130218', saldo: 6 }, { posicao: '200.SEGREG', saldo: 1, segregado: true }]);
   });
 
   it('depósito com duas posições no mesmo campo deixa as duas sem número', () => {

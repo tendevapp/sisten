@@ -22,6 +22,8 @@ export interface DepositoSituacao {
   deposito: string;
   saldo: number;
   posicao: string | null;
+  /** 0300 (Segregados): aparece, mas fica fora de `saldo_total` e do inventário. */
+  segregado?: boolean;
 }
 
 export type SituacaoRm = 'sem_pedido' | 'em_pedido' | 'atendida';
@@ -91,7 +93,10 @@ export interface SituacaoMaterial {
   descricao: string | null;
   umb: string | null;
   no_catalogo_sap: boolean;
+  /** Soma dos depósitos que contam (sem 0105, 0006, 0090 e o 0300 segregado). */
   saldo_total: number;
+  /** Quantidade no 0300 (Segregados), fora do saldo. */
+  saldo_segregado?: number;
   depositos: DepositoSituacao[];
   posicao_cadastro: string | null;
   estoque_minimo: number | null;
@@ -168,16 +173,20 @@ export function abaixoDoMinimo(s: Pick<SituacaoMaterial, 'saldo_total' | 'estoqu
  * posição no SAP conta na posição do cadastro quando há só uma. Posição que
  * nenhum depósito usa fica com 0; posição que divide um depósito com outra
  * (campo com "A, B") fica `null` — o SAP não diz quanto está em cada.
+ * Posição só de depósito segregado (0300) vem com `segregado: true`.
  */
 export function saldoPorPosicao(
   s: Pick<SituacaoMaterial, 'posicao_cadastro' | 'depositos'>,
-): { posicao: string; saldo: number | null }[] {
+): { posicao: string; saldo: number | null; segregado?: true }[] {
   const cadastro = separarPosicoes(s.posicao_cadastro);
   const ordem = [...new Set([...cadastro, ...s.depositos.flatMap(d => separarPosicoes(d.posicao))])];
   const saldo = new Map<string, number | null>(ordem.map(p => [p, 0]));
+  const comSegregado = new Set<string>();
+  const comNormal = new Set<string>(cadastro);
   for (const d of s.depositos) {
     let ps = separarPosicoes(d.posicao);
     if (ps.length === 0) ps = cadastro.length === 1 ? cadastro : [];
+    ps.forEach(p => (d.segregado ? comSegregado : comNormal).add(p));
     if (ps.length === 1) {
       const atual = saldo.get(ps[0]);
       if (atual !== null) saldo.set(ps[0], (atual ?? 0) + (Number(d.saldo) || 0));
@@ -185,7 +194,11 @@ export function saldoPorPosicao(
       for (const p of ps) saldo.set(p, null);
     }
   }
-  return ordem.map(posicao => ({ posicao, saldo: saldo.get(posicao) ?? null }));
+  return ordem.map(posicao => ({
+    posicao,
+    saldo: saldo.get(posicao) ?? null,
+    ...(comSegregado.has(posicao) && !comNormal.has(posicao) ? { segregado: true as const } : {}),
+  }));
 }
 
 /** `1100339951` + `20` → `1100339951/20`; item vazio ou "0" fica de fora. */
@@ -215,6 +228,7 @@ export async function buscarSituacaoMaterial(material: string, forcar = false): 
   const dados = (data ?? null) as SituacaoMaterial | null;
   if (dados) {
     dados.saldo_total = Number(dados.saldo_total) || 0;
+    dados.saldo_segregado = Number(dados.saldo_segregado) || 0;
     dados.depositos = dados.depositos ?? [];
     dados.rms = dados.rms ?? [];
     dados.chegadas = dados.chegadas ?? [];

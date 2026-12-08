@@ -47,10 +47,11 @@ export type ClasseCurva = 'A' | 'B' | 'C';
 
 /**
  * Depósitos que não entram no inventário: 0105 (transferência para a
- * Produção), 0006 (ajuste sistêmico do inventário) e 0090 (depósito virtual de
- * faturamento dos tramos). Espelha `alm_inv_deposito_conta()` do banco.
+ * Produção), 0006 (ajuste sistêmico do inventário), 0090 (depósito virtual de
+ * faturamento dos tramos) e 0300 (segregados: validade vencida ou material
+ * segregado, à parte do estoque). Espelha `alm_inv_deposito_conta()` do banco.
  */
-export const DEPOSITOS_FORA_DO_INVENTARIO: ReadonlySet<string> = new Set(['0105', '0006', '0090']);
+export const DEPOSITOS_FORA_DO_INVENTARIO: ReadonlySet<string> = new Set(['0105', '0006', '0090', '0300']);
 
 export function depositoForaDoInventario(deposito?: string | null): boolean {
   const d = String(deposito ?? '').trim();

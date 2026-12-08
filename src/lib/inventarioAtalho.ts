@@ -87,7 +87,7 @@ export type ResultadoPreparoContagem =
 /**
  * Deixa o material pronto para contar e diz em qual item de qual inventário.
  * O item é o material: o saldo comparado soma os depósitos dele, menos os de
- * fora do inventário (0105, 0006, 0090). O depósito de referência sai da
+ * fora do inventário (0105, 0006, 0090, 0300). O depósito de referência sai da
  * última seleção do aparelho; se o material não está em nenhum deles, do
  * depósito em que tem mais.
  *
