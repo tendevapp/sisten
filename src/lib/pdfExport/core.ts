@@ -629,9 +629,20 @@ export class PdfTextWriter {
      * célula fica com o texto da linha (vazio = espaço para assinar à mão).
      * Use `drawTableComAssinaturas`, que já embute as imagens.
      */
-    opcoes?: { alturaLinha?: number; colunaImagem?: number; imagens?: (PDFImage | null | undefined)[] },
+    opcoes?: {
+      alturaLinha?: number;
+      colunaImagem?: number;
+      imagens?: (PDFImage | null | undefined)[];
+      /**
+       * Colunas cujo texto quebra em linhas em vez de cortar com "..." — a
+       * linha da tabela cresce para caber (ex.: Local no Galpão nas fichas
+       * do inventário, que não pode sair abreviado).
+       */
+      quebrarColunas?: number[];
+    },
   ) {
     if (rows.length === 0) return;
+    const ENTRELINHA = 9.5;
 
     const rowHeight = opcoes?.alturaLinha ?? 16;
     const headerHeight = 18;
@@ -679,17 +690,28 @@ export class PdfTextWriter {
 
     // Linhas da Tabela
     rows.forEach((row, rowIndex) => {
-      this.ensureSpace(rowHeight);
+      // Células que quebram linha: o texto inteiro, em quantas linhas precisar.
+      const quebradas = new Map<number, string[]>();
+      for (const colIndex of opcoes?.quebrarColunas ?? []) {
+        const h = adjustedHeaders[colIndex];
+        if (!h) continue;
+        const texto = sanitizeText(row[colIndex] || '-').replace(/\s*\n+\s*/g, ' ');
+        quebradas.set(colIndex, wrapText(texto, this.font, 8, h.width - 10));
+      }
+      const maxLinhas = Math.max(1, ...Array.from(quebradas.values(), l => l.length));
+      const alturaDaLinha = Math.max(rowHeight, maxLinhas * ENTRELINHA + 8);
+
+      this.ensureSpace(alturaDaLinha);
 
       const isAlt = rowIndex % 2 === 1;
-      const rowY = this.y - rowHeight;
+      const rowY = this.y - alturaDaLinha;
 
       if (isAlt) {
         this.page.drawRectangle({
           x: MARGIN,
           y: rowY,
           width: this.contentWidth,
-          height: rowHeight,
+          height: alturaDaLinha,
           color: PDF_COLORS.tableRowAlt,
         });
       }
@@ -707,15 +729,37 @@ export class PdfTextWriter {
         if (opcoes?.colunaImagem === colIndex) {
           const img = opcoes.imagens?.[rowIndex];
           if (img) {
-            const escala = Math.min(1, (h.width - 8) / img.width, (rowHeight - 4) / img.height);
+            const escala = Math.min(1, (h.width - 8) / img.width, (alturaDaLinha - 4) / img.height);
             const w = img.width * escala;
             const hImg = img.height * escala;
-            this.page.drawImage(img, { x: cellX + (h.width - w) / 2, y: rowY + (rowHeight - hImg) / 2, width: w, height: hImg });
+            this.page.drawImage(img, { x: cellX + (h.width - w) / 2, y: rowY + (alturaDaLinha - hImg) / 2, width: w, height: hImg });
             cellX += h.width;
             return;
           }
           // Sem imagem: célula em branco (espaço para assinar no papel).
           if (!row[colIndex]) { cellX += h.width; return; }
+        }
+        const corCelula = cellColor?.(rowIndex, colIndex);
+        const linhas = quebradas.get(colIndex);
+        if (linhas) {
+          // Bloco de linhas centralizado na altura da linha da tabela.
+          const topo = rowY + alturaDaLinha / 2 + (linhas.length * ENTRELINHA) / 2;
+          linhas.forEach((linha, i) => {
+            const largura = this.font.widthOfTextAtSize(linha, 8);
+            const x = h.align === 'center'
+              ? cellX + (h.width - largura) / 2
+              : h.align === 'right' ? cellX + h.width - largura - 6 : cellX + 6;
+            this.page.drawText(linha, {
+              x,
+              // 1.25: mesma linha de base das células de linha única.
+              y: topo - (i + 1) * ENTRELINHA + 1.25,
+              size: 8,
+              font: corCelula ? this.fontBold : this.font,
+              color: corCelula ?? PDF_COLORS.darkText,
+            });
+          });
+          cellX += h.width;
+          return;
         }
         // celula e linha unica: \n nao existe no WinAnsi e derruba o PDF
         let cellText = sanitizeText(row[colIndex] || '-').replace(/\s*\n+\s*/g, ' - ');
@@ -735,11 +779,10 @@ export class PdfTextWriter {
           textPosX = cellX + h.width - textWidth - 6;
         }
 
-        const corCelula = cellColor?.(rowIndex, colIndex);
         this.page.drawText(cellText, {
           x: textPosX,
           // 4.5 na linha padrão de 16; linha mais alta centraliza o texto.
-          y: rowY + 4.5 + (rowHeight - 16) / 2,
+          y: rowY + 4.5 + (alturaDaLinha - 16) / 2,
           size: 8,
           font: corCelula ? this.fontBold : this.font,
           color: corCelula ?? PDF_COLORS.darkText,

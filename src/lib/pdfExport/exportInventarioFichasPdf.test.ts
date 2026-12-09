@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 import type { EstoqueItem } from '../../types';
 import { gerarPacoteFichasDuplas } from '../inventarioFichasDuplas';
 import {
+  COLUNA_LOCAL_FICHA_PDF,
+  COLUNAS_FICHA_PDF,
   gerarInventarioFichasDuplasPdf,
   montarLinhasTabelaPdfCego,
 } from './exportInventarioFichasPdf';
@@ -68,4 +71,26 @@ describe('exportInventarioFichasPdf', () => {
     // 2 duplas ativas -> pelo menos 2 paginas distintas (1 por dupla)
     expect(pdf.doc?.getPageCount()).toBeGreaterThanOrEqual(2);
   });
+
+  it('coluna Material cabe o codigo SAP de 18 digitos sem abreviar', async () => {
+    const doc = await PDFDocument.create();
+    const fonte = await doc.embedFont(StandardFonts.Helvetica);
+    const material = COLUNAS_FICHA_PDF.find(c => c.label === 'Material')!;
+    // drawTable: fonte 8 e 10pt de folga na celula; corta com "..." acima disso.
+    expect(fonte.widthOfTextAtSize('100000000000001865', 8)).toBeLessThanOrEqual(material.width - 10);
+    // Soma igual a largura util (762pt): nada e reescalado.
+    expect(COLUNAS_FICHA_PDF.reduce((s, c) => s + c.width, 0)).toBe(762);
+  });
+
+  it('local no galpao sai por extenso, sem Bl./And./Ap. e sem reticencias', () => {
+    const pacote = gerarPacoteFichasDuplas({
+      estoque: [{ ...ESTOQUE_TESTE[0], material: '9990001', posicao_estoque: '104.210204' }],
+      quantidadeDuplas: 1,
+    });
+    const [linha] = montarLinhasTabelaPdfCego(pacote.fichas[0].itens);
+    const local = linha[COLUNA_LOCAL_FICHA_PDF];
+    expect(local).toContain('Bloco 21');
+    expect(local).not.toMatch(/Bl\.|And\.|Ap\.|\.\.\./);
+  });
 });
+

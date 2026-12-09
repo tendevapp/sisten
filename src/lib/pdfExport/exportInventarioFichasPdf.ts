@@ -20,11 +20,6 @@ import { baixarPdfGerado, createDoc, docToPdfGerado, PdfTextWriter, type PdfGera
 export type { PdfGerado };
 
 const semSeta = (texto: string) => texto.replace(/\s*›\s*/g, ' > ');
-const abreviarLocal = (texto: string) =>
-  semSeta(texto)
-    .replace(/\bBloco\b/g, 'Bl.')
-    .replace(/\bAndar\b/g, 'And.')
-    .replace(/\bApto\b/g, 'Ap.');
 
 function formatarDataBR(iso?: string): string {
   const base = (iso || dataHojeLocal()).slice(0, 10);
@@ -45,7 +40,8 @@ export function montarLinhasTabelaPdfCego(itens: ItemFichaDupla[]): string[][] {
     return [
       String(entrada.ordemNaFicha),
       posicao,
-      abreviarLocal(it.localDescricao),
+      // Por extenso: a dupla acha a prateleira pelo texto (sem Bl./And./Ap.).
+      semSeta(it.localDescricao),
       it.depositoPrincipal,
       it.material,
       it.descricao,
@@ -55,6 +51,26 @@ export function montarLinhasTabelaPdfCego(itens: ItemFichaDupla[]): string[][] {
     ];
   });
 }
+
+/**
+ * Colunas da ficha (largura útil A4 paisagem = 762pt). O Material tem 96pt:
+ * o código SAP mais longo (18 dígitos) ocupa 80pt na fonte 8 da tabela, que
+ * reserva 10pt de folga — com menos, o código saía cortado em "...".
+ */
+/** Local no Galpão: quebra em linhas na célula em vez de cortar com "...". */
+export const COLUNA_LOCAL_FICHA_PDF = 2;
+
+export const COLUNAS_FICHA_PDF = [
+  { label: 'Item', width: 28, align: 'center' as const },
+  { label: 'Posição', width: 76 },
+  { label: 'Local no Galpão', width: 128 },
+  { label: 'Dep.', width: 32, align: 'center' as const },
+  { label: 'Material', width: 96 },
+  { label: 'Descrição do Material (TxtBreveMaterial)', width: 198 },
+  { label: 'UMB', width: 32, align: 'center' as const },
+  { label: 'Qtd. Física', width: 80, align: 'center' as const },
+  { label: 'End. Achado / Obs.', width: 92 },
+];
 
 function agruparPorAreaRoteiro(itens: ItemFichaDupla[]): { area: string; itens: ItemFichaDupla[] }[] {
   const grupos: { area: string; itens: ItemFichaDupla[] }[] = [];
@@ -98,18 +114,7 @@ function desenharFichaDaDupla(
     },
   ], 3);
 
-  // Largura util A4 paisagem = 762pt
-  const colunas = [
-    { label: 'Item', width: 28, align: 'center' as const },
-    { label: 'Posição', width: 76 },
-    { label: 'Local no Galpão', width: 128 },
-    { label: 'Dep.', width: 32, align: 'center' as const },
-    { label: 'Material', width: 84 },
-    { label: 'Descrição do Material (TxtBreveMaterial)', width: 204 },
-    { label: 'UMB', width: 32, align: 'center' as const },
-    { label: 'Qtd. Física', width: 86, align: 'center' as const },
-    { label: 'End. Achado / Obs.', width: 92 },
-  ];
+  const colunas = COLUNAS_FICHA_PDF;
 
   if (ficha.itens.length === 0) {
     w.drawCallout('Sem itens atribuídos', 'Nenhum item foi alocado para esta dupla na configuração atual.');
@@ -118,7 +123,7 @@ function desenharFichaDaDupla(
     for (const grupo of grupos) {
       w.ensureSpace(72);
       w.drawSectionHeader(grupo.area, grupo.itens.length);
-      w.drawTable(colunas, montarLinhasTabelaPdfCego(grupo.itens), undefined, { alturaLinha: 22 });
+      w.drawTable(colunas, montarLinhasTabelaPdfCego(grupo.itens), undefined, { alturaLinha: 22, quebrarColunas: [COLUNA_LOCAL_FICHA_PDF] });
     }
   }
 
