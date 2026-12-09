@@ -16,7 +16,7 @@ import {
   ArrowLeft, RefreshCw, Search, Camera, ImageIcon, CheckCircle2,
   AlertCircle, X, Download, Filter, Eye, Trash2, Layers,
   Boxes, Sparkles, Tag, ShieldCheck, FileText, Check,
-  ChevronRight, ClipboardPaste, Upload, Plus, Printer, MapPin, MapPinOff, SlidersHorizontal, GraduationCap, History, AlertTriangle, Crop, ClipboardX, ClipboardList
+  ChevronRight, ChevronDown, ClipboardPaste, Upload, Plus, Printer, MapPin, MapPinOff, SlidersHorizontal, GraduationCap, History, AlertTriangle, Crop, ClipboardX, ClipboardList, FileSpreadsheet, Copy
 } from 'lucide-react';
 import { useToast } from '../../components/ui/Toast';
 import {
@@ -59,7 +59,12 @@ import {
 import { gerarPdfEtiquetasMaterial } from '../../lib/pdfExport/exportEtiquetasMaterialPdf';
 import PdfPreviewModal, { type PdfGerado } from '../../components/ui/PdfPreviewModal';
 import CompletarEtiquetasModal, { type LinhaFaltante, type ValoresPreenchidos } from '../../components/almoxarifado/CompletarEtiquetasModal';
-import type { Profile } from '../../types';
+import type { EstoqueItem, Profile } from '../../types';
+import {
+  copiarLocalizacoesSap,
+  exportarLocalizacoesSapXlsx,
+  extrairDivergenciasLocalizacaoSap,
+} from '../../lib/exportLocalizacaoSap';
 import { extrairPalavrasChave, casarTokens, normalizarParaBusca } from '../../lib/buscaKeywords';
 import FotosRecebimentoSugeridas from '../../components/almoxarifado/FotosRecebimentoSugeridas';
 import SearchKeywordsChips from '../../components/ui/SearchKeywordsChips';
@@ -1415,6 +1420,64 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
   const itemDetalhe = detalheCodigo ? itens.find(it => it.codigo_sap === detalheCodigo) ?? null : null;
   const itemContando = contando ? itens.find(it => it.codigo_sap === contando.codigoSap) ?? null : null;
 
+  // Menu de exportacao de divergencias de localizacao SISTEN x SAP
+  const [menuLocSapAberto, setMenuLocSapAberto] = useState(false);
+  const [locSapCopiado, setLocSapCopiado] = useState(false);
+  const containerMenuLocSapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuLocSapAberto) return;
+    const aoClicarFora = (e: MouseEvent) => {
+      if (containerMenuLocSapRef.current && !containerMenuLocSapRef.current.contains(e.target as Node)) {
+        setMenuLocSapAberto(false);
+      }
+    };
+    const aoTeclar = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuLocSapAberto(false);
+    };
+    document.addEventListener('mousedown', aoClicarFora);
+    document.addEventListener('keydown', aoTeclar);
+    return () => {
+      document.removeEventListener('mousedown', aoClicarFora);
+      document.removeEventListener('keydown', aoTeclar);
+    };
+  }, [menuLocSapAberto]);
+
+  const estoqueZl0024 = useMemo<EstoqueItem[]>(
+    () => dadosCompletos?.estoqueCompleto ?? ((localDb.getEstoque() || []) as EstoqueItem[]),
+    [dadosCompletos],
+  );
+
+  const divergenciasLocalizacaoSap = useMemo(
+    () => extrairDivergenciasLocalizacaoSap(itensFiltrados, estoqueZl0024, { filtroDeposito }),
+    [itensFiltrados, estoqueZl0024, filtroDeposito],
+  );
+
+  const handleExportarLocSapXlsx = () => {
+    if (divergenciasLocalizacaoSap.length === 0) {
+      toast.warning('Nenhuma divergência de localização encontrada entre o SISTEN e o SAP nos filtros atuais.');
+      return;
+    }
+    exportarLocalizacoesSapXlsx(divergenciasLocalizacaoSap);
+    setMenuLocSapAberto(false);
+    toast.success(`Planilha gerada com ${divergenciasLocalizacaoSap.length} divergência(s) para atualizar no SAP.`);
+  };
+
+  const handleCopiarLocSap = async () => {
+    if (divergenciasLocalizacaoSap.length === 0) {
+      toast.warning('Nenhuma divergência de localização encontrada entre o SISTEN e o SAP nos filtros atuais.');
+      return;
+    }
+    try {
+      await copiarLocalizacoesSap(divergenciasLocalizacaoSap);
+      setLocSapCopiado(true);
+      window.setTimeout(() => setLocSapCopiado(false), 2200);
+      toast.success(`${divergenciasLocalizacaoSap.length} linha(s) copiada(s). Cole direto em "Preencher (cole aqui)".`);
+    } catch {
+      toast.error('Não foi possível copiar para a área de transferência. Use o download da planilha .xlsx.');
+    }
+  };
+
   // Exportar dados para CSV
   const handleExportarCsv = () => {
     if (itensFiltrados.length === 0) {
@@ -1526,6 +1589,91 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
             <History className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
             <span className="hidden sm:inline">Log dos Jovens</span>
           </button>
+
+          <div ref={containerMenuLocSapRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuLocSapAberto((v) => !v)}
+              aria-expanded={menuLocSapAberto}
+              aria-haspopup="menu"
+              title="Exportar itens com localização no SISTEN diferente do SAP (ZL0024)"
+              aria-label="Exportar divergências de localização para o SAP"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-2 text-xs font-bold transition cursor-pointer"
+              style={{ borderColor: 'var(--hairline)', background: 'var(--surface-card)', color: 'var(--ink-primary)' }}
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span className="hidden sm:inline">Loc. SAP</span>
+              {divergenciasLocalizacaoSap.length > 0 && (
+                <span className="inline-flex items-center justify-center rounded-full bg-amber-100 dark:bg-amber-950/70 px-1.5 py-0.5 text-[10px] font-black tabular-nums text-amber-800 dark:text-amber-300">
+                  {divergenciasLocalizacaoSap.length}
+                </span>
+              )}
+              <ChevronDown className={`hidden sm:block h-3.5 w-3.5 transition-transform ${menuLocSapAberto ? 'rotate-180' : ''}`} />
+            </button>
+
+            {menuLocSapAberto && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-1.5 z-40 w-80 rounded-xl border p-3.5 shadow-lg space-y-3"
+                style={{ borderColor: 'var(--hairline)', background: 'var(--surface-card)' }}
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold" style={{ color: 'var(--ink-primary)' }}>
+                      Atualizar localizações no SAP
+                    </span>
+                    <span className="rounded-full bg-amber-100 dark:bg-amber-950/70 px-2 py-0.5 text-[10px] font-black tabular-nums text-amber-800 dark:text-amber-300">
+                      {divergenciasLocalizacaoSap.length} {divergenciasLocalizacaoSap.length === 1 ? 'item' : 'itens'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-snug" style={{ color: 'var(--ink-muted)' }}>
+                    Itens na ZL0024 hoje cuja localização no SISTEN difere da do SAP
+                    {algumFiltroAtivo ? ' (respeitando os filtros ativos).' : '.'}
+                  </p>
+                  <p className="text-[10px] pt-0.5 font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                    Colunas: Código SAP · Descrição · Loc. Cadastro · Loc. ZL0024 · Depósito
+                  </p>
+                </div>
+
+                {divergenciasLocalizacaoSap.length === 0 ? (
+                  <p className="rounded-lg border px-3 py-2 text-[11px]" style={{ borderColor: 'var(--hairline)', color: 'var(--ink-muted)' }}>
+                    Nenhuma divergência de localização encontrada neste recorte.
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handleExportarLocSapXlsx}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 transition cursor-pointer"
+                    >
+                      <FileSpreadsheet className="h-3.5 w-3.5" />
+                      Baixar planilha (.xlsx)
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void handleCopiarLocSap()}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold transition cursor-pointer"
+                      style={{ borderColor: 'var(--hairline)', background: 'var(--surface-card)', color: 'var(--ink-primary)' }}
+                    >
+                      {locSapCopiado ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                          Copiado! Cole na planilha SAP
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          Copiar linhas para colar no Excel
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
