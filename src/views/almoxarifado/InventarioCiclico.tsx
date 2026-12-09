@@ -20,7 +20,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowLeft, BarChart3, Camera, Check, ChevronRight, CircleDashed, ClipboardList, CloudOff, Download, Eye, FileText,
-  Image as ImageIcon, ListOrdered, Loader2, Map as IconeMapa, MapPin, Plus, RefreshCw, RotateCcw, Route, Search, ShieldCheck, Trash2, Upload, X,
+  Image as ImageIcon, ListOrdered, Loader2, Map as IconeMapa, MapPin, Plus, RefreshCw, RotateCcw, Route, Search, ShieldCheck, Trash2, Upload, Users, X,
 } from 'lucide-react';
 import Modal, { ModalBody, ModalFooter, ModalHeader } from '../../components/ui/Modal';
 import { useToast } from '../../components/ui/Toast';
@@ -58,6 +58,7 @@ import {
 import { comprimirImagemUpload } from '../../lib/imageCompression';
 import { EVENTO_ITEM_QR_INVENTARIO, consumirItemInventarioPendente } from '../../lib/etiquetaMaterial';
 import ImportarInventarioModal from '../../components/almoxarifado/ImportarInventarioModal';
+import ExportarFichasDuplasModal from '../../components/almoxarifado/ExportarFichasDuplasModal';
 import DivergenciasInventarioModal from '../../components/almoxarifado/DivergenciasInventarioModal';
 import { CartaoInventarioImportado, VistaInventarioImportado } from '../../components/almoxarifado/InventarioImportadoVista';
 import { filtrarImportados, type InventarioImportado } from '../../lib/inventarioImportado';
@@ -175,6 +176,7 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
   const [novo, setNovo] = useState<{ inventario?: InventarioRow; soFaltam?: boolean } | null>(null);
   const [busca, setBusca] = useState('');
   const [importando, setImportando] = useState(false);
+  const [modalFichasDuplas, setModalFichasDuplas] = useState(false);
   // Inventários importados da planilha: TODOS, com a linha de origem de cada
   // item (a lista do SISTEN traz só os 200 mais recentes e sem a planilha).
   // Aparecem na mesma lista; abrir mostra o conteúdo da planilha.
@@ -468,6 +470,7 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
         <VistaInventario
           user={user}
           inv={aberto}
+          estoque={estoque}
           filtroInicial={situacao === 'aguardando' ? 'aguardando_decisao' : undefined}
           posicoes={posicoesZl}
           onNavigate={onNavigate}
@@ -506,6 +509,16 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setModalFichasDuplas(true)}
+            disabled={loading && estoque.length === 0}
+            className={btnSec}
+            style={{ borderColor: 'var(--brand)', color: 'var(--brand)' }}
+            title="Configurar quantidade de duplas e exportar fichas cegas (PDF) e planilha de digitação (modelo INVENTÁRIO TEN)"
+          >
+            <Users className="h-3.5 w-3.5" /> Fichas / Planilha
+          </button>
           {podeImportar && <button onClick={() => setImportando(true)} className={btnSec} style={{ borderColor: 'var(--hairline)', color: 'var(--ink-secondary)' }}><Upload className="h-3.5 w-3.5" /> Importar planilha</button>}
           {canAccessPage(user, 'almox_inventario_analise') && (
             <button onClick={() => onNavigate('/almoxarifado/inventario-analise')} className={btnSec} style={{ borderColor: 'var(--hairline)', color: 'var(--ink-secondary)' }}>
@@ -656,6 +669,16 @@ export default function InventarioCiclico({ user, onNavigate }: Props) {
       )}
 
       {modalNovo}
+      {modalFichasDuplas && (
+        <ExportarFichasDuplasModal
+          user={user}
+          estoque={estoque}
+          giro={giro}
+          historico={historico}
+          posicoesExtras={posicoesZl}
+          onClose={() => setModalFichasDuplas(false)}
+        />
+      )}
       {importando && <ImportarInventarioModal onClose={() => setImportando(false)} onImportado={recarregarInventarios} />}
       {pdfAguardando && (
         <PdfPreviewModal
@@ -1305,10 +1328,11 @@ function lerOrdem(): OrdemItens {
 }
 
 function VistaInventario({
-  user, inv, posicoes, onNavigate, abrirContagem, onVoltar, onRecarregar, onAdicionar, onExcluido, filtroInicial,
+  user, inv, estoque, posicoes, onNavigate, abrirContagem, onVoltar, onRecarregar, onAdicionar, onExcluido, filtroInicial,
 }: {
   user: Profile;
   inv: InventarioRow;
+  estoque: EstoqueItem[];
   /** Filtro de itens ao abrir (a lista filtrada por "aguardando decisão" abre nele). */
   filtroInicial?: FiltroItens;
   /** Posições da ZL0024 por `chavePosicao(material, depósito)`. */
@@ -1326,6 +1350,7 @@ function VistaInventario({
   const [busca, setBusca] = useState('');
   const [contandoId, setContandoId] = useState<string | null>(abrirContagem?.itemId ?? null);
   const [exportando, setExportando] = useState<'xlsx' | 'pdf' | null>(null);
+  const [modalFichasDuplas, setModalFichasDuplas] = useState(false);
   const [pdfPreview, setPdfPreview] = useState<{ gerar: () => Promise<PdfGerado>; titulo?: string } | null>(null);
   const [ordem, setOrdemEstado] = useState<OrdemItens>(lerOrdem);
   const setOrdem = (o: OrdemItens) => {
@@ -1380,6 +1405,18 @@ function VistaInventario({
     if (daZl?.length) return daZl;
     return separarPosicoes(mapaFotos.get(i.material)?.posicao_estoque);
   }, [posicoes, mapaFotos]);
+
+  const posicoesCombinadas = useMemo(() => {
+    const combinado = new Map<string, string[]>(posicoes);
+    for (const item of inv.itens) {
+      const ch = chavePosicao(item.material, item.deposito);
+      if (!combinado.get(ch)?.length) {
+        const doCat = separarPosicoes(mapaFotos.get(item.material)?.posicao_estoque);
+        if (doCat.length > 0) combinado.set(ch, doCat);
+      }
+    }
+    return combinado;
+  }, [posicoes, inv.itens, mapaFotos]);
 
   /** Ordem de trabalho: pela posição (roteiro no galpão) ou a da ficha. */
   const ordenados = useMemo(
@@ -1507,6 +1544,15 @@ function VistaInventario({
           )}
         </div>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setModalFichasDuplas(true)}
+            className={`${btnSec} min-h-10 sm:min-h-0`}
+            style={{ borderColor: 'var(--brand)', color: 'var(--brand)' }}
+            title="Configurar quantidade de duplas e exportar fichas cegas (PDF) e planilha INVENTÁRIO TEN"
+          >
+            <Users className="h-3.5 w-3.5" /> Fichas por duplas
+          </button>
           <button onClick={() => void exportar('xlsx')} disabled={!!exportando} className={`${btnSec} min-h-10 sm:min-h-0`} style={{ borderColor: 'var(--hairline)', color: 'var(--ink-secondary)' }}>
             {exportando === 'xlsx' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />} Planilha
           </button>
@@ -1712,6 +1758,15 @@ function VistaInventario({
       )}
 
       {lightbox.elemento}
+      {modalFichasDuplas && (
+        <ExportarFichasDuplasModal
+          user={user}
+          estoque={estoque}
+          inventario={inv}
+          posicoesExtras={posicoesCombinadas}
+          onClose={() => setModalFichasDuplas(false)}
+        />
+      )}
       {pdfPreview && (
         <PdfPreviewModal
           gerar={pdfPreview.gerar}
