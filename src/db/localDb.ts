@@ -7767,6 +7767,14 @@ class LocalDatabase {
       this.setStorageItem(this.importLogsKey, logs);
 
       await this.bumpDatasetVersion('estoque', dbRows.length);
+      // A importação grava só no servidor: a cópia deste aparelho ainda é a
+      // ZL0024 anterior. O bump alinha o carimbo local (pensado para importações
+      // que já atualizam o cache), e com isso fetchEstoque via "mesma versão,
+      // baixada agora" e segurava a cópia velha por 30 min no aparelho de quem
+      // importou — Balcão, Inventário e Cadastro de Itens com saldo antigo logo
+      // depois de subir a planilha pela tela de Estoque (09/12/2026). Sem
+      // carimbo, a próxima leitura rebaixa.
+      this.setStorageItem(this.datasetMetaKey('estoque'), null);
 
       this.logActivity(user?.id || 'sistema', 'Suprimentos', 'Importar Posição de Estoque', `Importou Posição de Estoque ZL0024 (${filename}). Lidos: ${dataRows.length}, substituídos: ${previousCount || 0}, novos: ${dbRows.length}.`);
 

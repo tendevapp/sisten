@@ -115,4 +115,21 @@ describe('importZL0024Raw', () => {
     expect(insertedPayloads[0].posicao_estoque).toBeNull();
     expect(log.columns_missing).not.toContain('Pos.dpst.');
   });
+  it('depois de importar, a releitura do aparelho que importou traz a ZL0024 nova', async () => {
+    const db = localDb as any;
+    // Servidor já na versão da importação; o aparelho com a cópia anterior.
+    vi.spyOn(db, 'fetchRemoteMarkers').mockResolvedValue(
+      new Map([['estoque', { version: 8, updatedAt: '2026-12-09T12:00:00Z' }]]),
+    );
+    localDb.setStorageItem(db.estoqueKey, [{ id: 1, material: 'VELHO', quantidade: 0 }]);
+
+    const headers = ['Cen.', 'Dep.', 'Material', 'TxtBreveMaterial', 'Stock UL (Dep)', 'UMB'];
+    await localDb.importZL0024Raw([headers, ['1000', '0002', '1356435', 'BOTINA', '26', 'UN']], 'zl0024.xlsx');
+
+    const baixar = vi.spyOn(db, 'fetchAllFromTable').mockResolvedValue([{ id: 2, material: '1356435', quantidade: 26 }]);
+    const rows = await localDb.fetchEstoque(true);
+
+    expect(baixar).toHaveBeenCalledWith('sap_zl0024_stk', '*', 1000, undefined, 'id');
+    expect(rows).toEqual([{ id: 2, material: '1356435', quantidade: 26 }]);
+  });
 });
