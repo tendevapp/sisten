@@ -760,6 +760,21 @@ export function posicaoDoMaterial(
 }
 
 /**
+ * Filtro "Sem local" do Cadastro de Itens: tem saldo na ZL0024 hoje e nenhuma
+ * localização — nem digitada no cadastro nem a última conhecida da ZL0024
+ * (`localizacoes` = `posicaoDoMaterial` separada por vírgula). Conta também o
+ * saldo do Segregados (0300), que fica fora de `saldo_total` mas ocupa lugar
+ * no almoxarifado.
+ */
+export function ehSemLocalComSaldo(
+  item: Pick<ItemConsumivelZl0024, 'saldo_total' | 'saldo_segregado'>,
+  localizacoes: string[],
+): boolean {
+  const temSaldo = (Number(item.saldo_total) || 0) > 0 || (Number(item.saldo_segregado) || 0) > 0;
+  return temSaldo && localizacoes.length === 0;
+}
+
+/**
  * Última posição conhecida de cada material, guardada em `alm_posicao_material`
  * (um trigger anota a cada importação da ZL0024). Vale também para o material que
  * zerou e saiu da ZL0024: a prateleira é a mesma. A view devolve só as posições da

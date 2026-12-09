@@ -16,7 +16,7 @@ import {
   ArrowLeft, RefreshCw, Search, Camera, ImageIcon, CheckCircle2,
   AlertCircle, X, Download, Filter, Eye, Trash2, Layers,
   Boxes, Sparkles, Tag, ShieldCheck, FileText, Check,
-  ChevronRight, ClipboardPaste, Upload, Plus, Printer, MapPin, SlidersHorizontal, GraduationCap, History, AlertTriangle, Crop, ClipboardX, ClipboardList
+  ChevronRight, ClipboardPaste, Upload, Plus, Printer, MapPin, MapPinOff, SlidersHorizontal, GraduationCap, History, AlertTriangle, Crop, ClipboardX, ClipboardList
 } from 'lucide-react';
 import { useToast } from '../../components/ui/Toast';
 import {
@@ -50,6 +50,7 @@ import {
   type CatalogoItem,
   type MaterialCandidatoCatalogo,
   type DadosCatalogoCompleto,
+  ehSemLocalComSaldo,
 } from '../../lib/almoxCatalogoApi';
 import {
   CORES_ETIQUETA, ORDEM_CORES_ETIQUETA, dadosEtiquetaDoItem, ehCorEtiqueta, numeroOuNull,
@@ -125,7 +126,7 @@ interface CadastroItensAlmoxProps {
   onNavigate: (path: string) => void;
 }
 
-type FiltroRapido = 'todos' | 'com_foto' | 'sem_foto' | 'com_localizacao' | 'sem_etiqueta' | 'baixa_pendente' | 'nunca_contado' | 'falta_inventario';
+type FiltroRapido = 'todos' | 'com_foto' | 'sem_foto' | 'com_localizacao' | 'sem_localizacao' | 'sem_etiqueta' | 'baixa_pendente' | 'nunca_contado' | 'falta_inventario';
 /** 'off' = sem recorte; 'todos' = qualquer Jovem Aprendiz; senão, o id de um jovem. */
 type FiltroJovens = 'off' | 'todos' | string;
 type ModoVisualizacao = 'cards' | 'tabela';
@@ -480,6 +481,7 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
       if (filtroRapido === 'com_foto' && !it.tem_foto) return false;
       if (filtroRapido === 'sem_foto' && it.tem_foto) return false;
       if (filtroRapido === 'com_localizacao' && localizacoes.length === 0) return false;
+      if (filtroRapido === 'sem_localizacao' && !ehSemLocalComSaldo(it, localizacoes)) return false;
       if (filtroRapido === 'baixa_pendente' && !baixaDoItem(it.codigo_sap)) return false;
       // Sem nenhuma contagem em inventário não excluído (enquanto carrega, nada passa).
       if (filtroRapido === 'nunca_contado' && ultimaDoItem(it.codigo_sap) !== null) return false;
@@ -539,6 +541,7 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
     const comFoto = itens.filter(i => i.tem_foto).length;
     const semFoto = total - comFoto;
     const comLocalizacao = itens.filter(item => localizacoesDoItem(item).length > 0).length;
+    const semLocal = itens.filter(item => ehSemLocalComSaldo(item, localizacoesDoItem(item))).length;
     const pctCobertura = total > 0 ? (comFoto / total) * 100 : 0;
     const saldoTotal = arredondarSaldo(itens.reduce((acc, i) => acc + (Number(i.saldo_total) || 0), 0));
     const etiquetaImpressa = itens.filter(i => i.item_catalogo?.etiqueta_impressa_em).length;
@@ -562,7 +565,7 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
     }
 
     return {
-      total, comFoto, semFoto, comLocalizacao, pctCobertura, saldoTotal, etiquetaImpressa, baixaPendente, nuncaContado, faltaInventario, baseInventario,
+      total, comFoto, semFoto, comLocalizacao, semLocal, pctCobertura, saldoTotal, etiquetaImpressa, baixaPendente, nuncaContado, faltaInventario, baseInventario,
       giroAlto, giroMedio, giroBaixo, giroSemMov,
     };
   }, [itens, ultimosMovimentos, hoje, localizacoesDoItem, baixaDoItem, ultimoMovimentoDoItem, ultimasContagens, ultimaDoItem]);
@@ -1849,6 +1852,7 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
                 { valor: 'todos', rotulo: 'Todos', n: itens.length, ativo: 'bg-amber-600', icone: null },
                 { valor: 'com_foto', rotulo: 'Com foto', n: kpis.comFoto, ativo: 'bg-emerald-600', icone: Check },
                 { valor: 'com_localizacao', rotulo: 'Com localização', n: kpis.comLocalizacao, ativo: 'bg-sky-600', icone: MapPin },
+                { valor: 'sem_localizacao', rotulo: 'Sem local', n: kpis.semLocal, ativo: 'bg-red-600', icone: MapPinOff },
                 { valor: 'sem_foto', rotulo: 'Sem foto', n: kpis.semFoto, ativo: 'bg-amber-600', icone: Camera },
                 { valor: 'sem_etiqueta', rotulo: 'Sem etiqueta', n: kpis.total - kpis.etiquetaImpressa, ativo: 'bg-rose-600', icone: Printer },
                 { valor: 'baixa_pendente', rotulo: 'Baixa pendente', n: kpis.baixaPendente, ativo: 'bg-orange-600', icone: AlertTriangle },
@@ -1860,7 +1864,9 @@ export default function CadastroItensAlmox({ user, onNavigate }: CadastroItensAl
                   type="button"
                   onClick={() => setFiltroRapido(valor)}
                   aria-pressed={filtroRapido === valor}
-                  title={valor === 'baixa_pendente'
+                  title={valor === 'sem_localizacao'
+                    ? 'Itens com saldo na ZL0024 e sem localização — nem digitada no cadastro nem na ZL0024'
+                    : valor === 'baixa_pendente'
                     ? 'Itens com Requisição no Balcão ou Solicitação Extraordinária ainda sem baixa no SAP — a contagem vai divergir da ZL0024'
                     : valor === 'nunca_contado'
                       ? 'Itens sem nenhuma contagem no Inventário Cíclico'

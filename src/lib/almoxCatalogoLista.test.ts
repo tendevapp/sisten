@@ -12,7 +12,7 @@ vi.mock('../db/supabaseClient', () => ({ supabase: null }));
 vi.mock('../db/localDb', () => ({ localDb: {} }));
 
 import {
-  calcularSaldoMaterialEstoque, filtrarEAgruparZl0024Consumiveis, montarListaCatalogo, projetoForaDoCatalogo, rotuloDepositoCatalogo, sinonimosBuscaCatalogo,
+  calcularSaldoMaterialEstoque, ehSemLocalComSaldo, filtrarEAgruparZl0024Consumiveis, montarListaCatalogo, projetoForaDoCatalogo, rotuloDepositoCatalogo, sinonimosBuscaCatalogo,
   type ItemConsumivelZl0024, type MaterialVistoCatalogo,
 } from './almoxCatalogoApi';
 import type { EstoqueItem } from '../types';
@@ -125,5 +125,19 @@ describe('sinônimos da busca do catálogo', () => {
   it('não inventa: "PUNHO" não é PU, parafuso não ganha sinônimo', () => {
     expect(sinonimosBuscaCatalogo('PUNHO LUVA RASPA')).toBe('');
     expect(sinonimosBuscaCatalogo('PARAFUSO SEXT M12')).toBe('');
+  });
+});
+
+describe('filtro Sem local', () => {
+  it('pega só item com saldo na ZL0024 e sem nenhuma localização', () => {
+    expect(ehSemLocalComSaldo({ saldo_total: 26 }, [])).toBe(true);
+    // Com posição (digitada ou da ZL0024) sai do filtro.
+    expect(ehSemLocalComSaldo({ saldo_total: 26 }, ['102.010100'])).toBe(false);
+    // Zerado na ZL0024 não entra, mesmo sem posição.
+    expect(ehSemLocalComSaldo({ saldo_total: 0 }, [])).toBe(false);
+  });
+
+  it('conta o saldo do Segregados, que fica fora do saldo_total', () => {
+    expect(ehSemLocalComSaldo({ saldo_total: 0, saldo_segregado: 4 }, [])).toBe(true);
   });
 });
