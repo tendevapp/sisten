@@ -7615,6 +7615,20 @@ class LocalDatabase {
     }
 
     const colIdx = (field: string) => mappedFields.findIndex(f => f === field);
+    // A importação APAGA a ZL0024 inteira antes de gravar: arquivo errado zera o
+    // saldo de todo o almoxarifado. Em 09/12/2026 a MB51 entrou aqui (só "Material"
+    // casou) e a requisição salva no intervalo ficou "Sem saldo ZL0024" com 26 UN
+    // no SAP. Sem depósito e quantidade não é ZL0024 — recusa antes de apagar.
+    const faltandoEssenciais = [
+      ['deposito', 'Dep.'],
+      ['quantidade', 'Stock UL (Dep)'],
+    ].filter(([campo]) => colIdx(campo) === -1).map(([, rotulo]) => rotulo);
+    if (faltandoEssenciais.length > 0) {
+      throw new Error(
+        `Formato rejeitado: este arquivo não parece a ZL0024 — faltam as colunas ${faltandoEssenciais.join(' e ')}. ` +
+        'Nada foi apagado; confira se não é outro relatório (ex.: MB51).',
+      );
+    }
     const centroColIdx = colIdx('centro');
     const depositoColIdx = colIdx('deposito');
     const tipoMaterialColIdx = colIdx('tipo_material');
