@@ -3,8 +3,8 @@ import type { EstoqueItem } from '../types';
 import { coberturaInventario, historicoPorMaterial, type ItemInventario } from './inventarioCiclico';
 import {
   FILTRO_VAZIO, SEM_CLASSE, aplicarFiltro, coberturaAnalise, conferidosComDiferenca, faixaDeIdade, linhasAnalise,
-  maioresDivergencias, porClasse, porDeposito, porDia, precosPorMaterial, reincidentes, resumirAnalise,
-  type InventarioAnalise,
+  divergenciasRegularizadas, maioresDivergencias, porClasse, porDeposito, porDia, precosPorMaterial, reincidentes,
+  resumirAnalise, type InventarioAnalise,
 } from './inventarioAnalise';
 
 const contagem = (numero = 1) => ({
@@ -95,6 +95,62 @@ describe('resumirAnalise', () => {
 
   it('devolve acuracidade nula sem itens encerrados', () => {
     expect(resumirAnalise([]).acuracidade).toBeNull();
+  });
+});
+
+describe('valor do erro em aberto (divergência regularizada por contagem posterior)', () => {
+  const precos = new Map([['7', 10], ['8', 10], ['9', 10]]);
+  const em = (dia: string, hora = '12:00:00Z') => [{ ...contagem(), created_at: `${dia}T${hora}` }];
+  const lista = linhasAnalise([
+    inv('INV-NOV', '2026-11-05', [
+      item({ material: '7', status: 'divergente', diferenca: -3, contagens: em('2026-11-05') }),
+      item({ material: '8', status: 'divergente', diferenca: -2, contagens: em('2026-11-05') }),
+      item({ material: '9', status: 'divergente', diferenca: 5, contagens: em('2026-11-05') }),
+    ]),
+    inv('INV-DEZ', '2026-12-02', [
+      item({ material: '7', diferenca: 0, contagens: em('2026-12-02') }),
+      item({ material: '8', status: 'divergente', diferenca: -2, contagens: em('2026-12-02') }),
+      // Outro depósito não resolve a divergência do 0002.
+      item({ material: '9', deposito: '0001', diferenca: 0, contagens: em('2026-12-02') }),
+    ]),
+  ], precos);
+
+  it('tira do valor a divergência que a contagem seguinte do mesmo material × depósito resolveu', () => {
+    const [m7, m8] = lista;
+    expect(m7.regularizadaPor).toMatchObject({ tipo: 'conferiu', inventario: 'INV-DEZ' });
+    expect(m8.regularizadaPor).toMatchObject({ tipo: 'nova_divergencia', inventario: 'INV-DEZ' });
+    expect(lista[2].regularizadaPor).toBeNull();
+    const r = resumirAnalise(lista);
+    // Em aberto: 8 de dezembro (20) + 9 no 0002 (50); o 7 bateu e o 8 de novembro foi medido de novo.
+    expect(r).toMatchObject({ divergentes: 4, regularizados: 2, valorRegularizado: 50, valorTotal: 70, faltas: 1, sobras: 1 });
+    expect(maioresDivergencias(lista).map((l) => `${l.material}|${l.inventario}`)).toEqual(['9|INV-NOV', '8|INV-DEZ']);
+    expect(divergenciasRegularizadas(lista).map((l) => l.material)).toEqual(['7', '8']);
+  });
+
+  it('olha a recontagem mesmo fora do período filtrado', () => {
+    const novembro = aplicarFiltro(lista, { ...FILTRO_VAZIO, ate: '2026-11-30' });
+    expect(resumirAnalise(novembro)).toMatchObject({ divergentes: 3, valorTotal: 50, regularizados: 2 });
+  });
+
+  it('não regulariza por contagem ainda aguardando decisão nem com baixa pendente', () => {
+    const [div] = linhasAnalise([
+      inv('INV-1', '2026-11-05', [item({ material: '7', status: 'divergente', diferenca: -3, contagens: em('2026-11-05') })]),
+      inv('INV-2', '2026-12-02', [item({ material: '7', status: 'aguardando_decisao', diferenca: null, contagens: em('2026-12-02') })]),
+      inv('INV-3', '2026-12-03', [item({
+        material: '7', diferenca: 0,
+        contagens: [{ ...em('2026-12-03')[0], baixa_pendente: [{ codigo: 'RQB-1', quantidade: 1 } as never] }],
+      })]),
+    ], precos);
+    expect(div.regularizadaPor).toBeNull();
+    expect(resumirAnalise([div]).valorTotal).toBe(30);
+  });
+
+  it('não regulariza pela contagem do mesmo instante (sem ordem entre elas)', () => {
+    const [a] = linhasAnalise([
+      inv('INV-1', '2026-11-05', [item({ material: '7', status: 'divergente', diferenca: -3, contagens: em('2026-11-05') })]),
+      inv('INV-2', '2026-11-05', [item({ material: '7', diferenca: 0, contagens: em('2026-11-05') })]),
+    ], precos);
+    expect(a.regularizadaPor).toBeNull();
   });
 });
 

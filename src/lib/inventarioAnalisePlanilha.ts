@@ -9,7 +9,7 @@
 
 import * as XLSX from 'xlsx';
 import { ROTULO_STATUS_ITEM } from './inventarioCiclico';
-import { ROTULO_ORIGEM, contadosComBaixaPendente, type LinhaAnalise, type ResumoAnalise } from './inventarioAnalise';
+import { ROTULO_ORIGEM, ROTULO_REGULARIZACAO, contadosComBaixaPendente, diaDoMomento, type LinhaAnalise, type ResumoAnalise } from './inventarioAnalise';
 import {
   ROTULO_SITUACAO_REGULARIZACAO, codigosDoRetrato, pendenteNoDeposito, situacaoRegularizacao,
 } from './inventarioBaixaPendente';
@@ -30,12 +30,15 @@ export function montarLinhasPlanilhaAnalise(linhas: LinhaAnalise[]): Record<stri
       Descrição: l.descricao,
       Depósito: l.deposito,
       Classe: l.classe,
-      Situação: ROTULO_STATUS_ITEM[l.status],
+      Situação: l.regularizadaPor ? 'Divergente (regularizada)' : ROTULO_STATUS_ITEM[l.status],
       'Saldo ZL0024': l.saldo ?? '',
       'Qtd contada': l.contado ?? '',
       Diferença: l.diferenca ?? '',
       'Valor do erro (R$)': l.valor === null ? '' : Math.round(l.valor * 100) / 100,
       'Valor estimado?': l.valor === null ? '' : l.valorEstimado ? 'SIM' : 'NÃO',
+      'Regularizada por': l.regularizadaPor
+        ? `${ROTULO_REGULARIZACAO[l.regularizadaPor.tipo]} — ${l.regularizadaPor.inventario} em ${dataBR(diaDoMomento(l.regularizadaPor.momento))}`
+        : '',
       Contagens: l.contagens,
       'Causa provável declarada': l.causa ? rotuloCausa(l.causa) : '',
       'Detalhe da causa': l.causaDetalhe || '',
@@ -109,10 +112,12 @@ export function exportarPlanilhaAnalise(
     ['Em aberto', resumo.emAberto],
     ['Acuracidade (%)', pct(resumo.acuracidade)],
     ['Acerto na 1ª contagem (%)', pct(resumo.acertoPrimeira)],
-    ['Faltas', resumo.faltas],
-    ['Sobras', resumo.sobras],
-    ['Valor do erro — divergentes (R$)', Math.round(resumo.valorTotal * 100) / 100],
+    ['Faltas em aberto', resumo.faltas],
+    ['Sobras em aberto', resumo.sobras],
+    ['Valor do erro em aberto (R$)', Math.round(resumo.valorTotal * 100) / 100],
     ['Do qual estimado (R$)', Math.round(resumo.valorEstimado * 100) / 100],
+    ['Divergências já regularizadas (contagem posterior)', resumo.regularizados],
+    ['Valor já regularizado (R$)', Math.round(resumo.valorRegularizado * 100) / 100],
     ['Conferidos com diferença', resumo.conferidosComDiferenca],
     ['Valor dos conferidos com diferença (R$)', Math.round(resumo.valorConferidosComDiferenca * 100) / 100],
     ['Contados com baixa pendente (fora da acuracidade)', resumo.comBaixaPendente],

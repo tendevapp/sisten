@@ -25,6 +25,12 @@
  * contagem, não contra o saldo); somá-los ao erro o inflaria, então eles
  * ficam à parte, como "conferidos com diferença", para revisão.
  *
+ * Valor do erro em ABERTO (09/12/2026): divergência que uma contagem
+ * posterior do mesmo material × depósito já resolveu não soma mais no erro —
+ * ver `marcarRegularizadas`. Ela continua contando na acuracidade (o item
+ * divergiu naquele inventário), mas o valor que resta regularizar é só o da
+ * divergência mais recente que ninguém recontou.
+ *
  * Item cuja última contagem foi feita com "Baixa pendente" (retirada do
  * balcão sem doc. SAP — ver `inventarioBaixaPendente.ts`) também fica à
  * parte: não entra na acuracidade, no valor do erro, nos gráficos nem nos
@@ -38,6 +44,7 @@ import {
 } from './inventarioCiclico';
 import { baixaPendenteDoItem, type MovimentoRetrato } from './inventarioBaixaPendente';
 import { casarTokens, extrairPalavrasChave } from './buscaKeywords';
+import { paraISOLocal } from './dataLocal';
 import type { EstoqueItem } from '../types';
 
 export type OrigemInventario = 'sisten' | 'historico';
@@ -57,6 +64,16 @@ export interface InventarioAnalise {
   data: string;
   criterio: string | null;
   itens: ItemInventario[];
+}
+
+/** O que aconteceu na contagem seguinte de um item que encerrou divergente. */
+export interface Regularizacao {
+  /** `conferiu` = a contagem seguinte bateu; `nova_divergencia` = divergiu de novo (vale a mais recente). */
+  tipo: 'conferiu' | 'nova_divergencia';
+  inventarioId: string;
+  inventario: string;
+  /** Quando a contagem seguinte foi lançada (ISO) ou, sem contagem, o dia do inventário. */
+  momento: string;
 }
 
 /** Uma linha por item de inventário, já com o que a análise precisa. */
@@ -94,7 +111,26 @@ export interface LinhaAnalise {
   acertouNaPrimeira: boolean;
   /** Retrato da baixa pendente da última contagem; `null` = conta na acuracidade. */
   baixaPendente: MovimentoRetrato[] | null;
+  /**
+   * Quando o item terminou: a última contagem lançada (ISO) ou, sem contagem
+   * (histórico importado), o dia do inventário. Ordena as contagens de um
+   * mesmo material × depósito.
+   */
+  momento: string;
+  /**
+   * Divergência já resolvida por contagem posterior do mesmo material ×
+   * depósito — fora do valor do erro em aberto. `null` = ainda em aberto
+   * (ou o item não terminou divergente).
+   */
+  regularizadaPor: Regularizacao | null;
 }
+
+/** Divergência encerrada com diferença — a que tem valor de erro. */
+export const ehDivergenciaComValor = (l: LinhaAnalise): boolean =>
+  !l.baixaPendente && l.status === 'divergente' && l.diferenca !== null && l.diferenca !== 0;
+
+/** Divergência que ainda precisa ser regularizada: nenhuma contagem posterior a resolveu. */
+export const ehDivergenciaEmAberto = (l: LinhaAnalise): boolean => ehDivergenciaComValor(l) && !l.regularizadaPor;
 
 const numero = (v: unknown): number | null => {
   if (v === null || v === undefined || v === '') return null;
@@ -136,6 +172,8 @@ export function linhasAnalise(
       const contagensPlanilha = origemDados ? numero(origemDados['Nº Contagem']) ?? 0 : 0;
       const contagens = Math.max(item.contagens.length, contagensPlanilha);
       const ultima = [...item.contagens].sort((a, b) => b.numero - a.numero)[0];
+      const ultimoLancamento = item.contagens.reduce((m, c) => (c.created_at && c.created_at > m ? c.created_at : m), '');
+      const dia = String(inv.data ?? '');
 
       linhas.push({
         causa: item.causa_encerramento || [...item.contagens].sort((a, b) => b.numero - a.numero).find(c => c.causa)?.causa || null,
@@ -161,10 +199,48 @@ export function linhasAnalise(
         ultimaDivergente: !!ultima?.divergente,
         acertouNaPrimeira: item.status === 'conferido' && contagens <= 1,
         baixaPendente: baixaPendenteDoItem(item),
+        momento: ultimoLancamento > dia ? ultimoLancamento : dia,
+        regularizadaPor: null,
       });
     }
   }
-  return linhas;
+  return marcarRegularizadas(linhas);
+}
+
+/**
+ * Para cada item que encerrou divergente, olha a contagem SEGUINTE do mesmo
+ * material × depósito (qualquer inventário, inclusive o avulso do QR/"Contar"):
+ * se ela bateu, a divergência foi regularizada; se divergiu de novo, a mais
+ * nova substitui a antiga (é a mesma diferença física medida de novo — somar
+ * as duas contaria o erro duas vezes). Só conta como contagem seguinte o item
+ * ENCERRADO sem baixa pendente: aguardando decisão ainda não tem resultado, e
+ * a baixa pendente distorce o físico × sistema.
+ *
+ * Roda sobre TODAS as linhas, antes do filtro de período: uma divergência de
+ * novembro recontada em dezembro já não está em aberto, mesmo olhando só
+ * novembro.
+ */
+export function marcarRegularizadas(linhas: LinhaAnalise[]): LinhaAnalise[] {
+  const resultados = new Map<string, LinhaAnalise[]>();
+  for (const l of linhas) {
+    if (!l.encerrado || l.baixaPendente) continue;
+    resultados.set(l.chave, [...(resultados.get(l.chave) ?? []), l]);
+  }
+  resultados.forEach((ls) => ls.sort((a, b) => a.momento.localeCompare(b.momento)));
+  return linhas.map((l) => {
+    if (!ehDivergenciaComValor(l)) return l;
+    const seguinte = resultados.get(l.chave)?.find((x) => x !== l && x.momento > l.momento);
+    if (!seguinte) return l;
+    return {
+      ...l,
+      regularizadaPor: {
+        tipo: seguinte.status === 'conferido' ? 'conferiu' : 'nova_divergencia',
+        inventarioId: seguinte.inventarioId,
+        inventario: seguinte.inventario,
+        momento: seguinte.momento,
+      },
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -224,14 +300,20 @@ export interface ResumoAnalise {
   recontados: number;
   /** Material × depósito distintos contados. */
   itensDistintos: number;
-  /** Divergentes: menor que o saldo do sistema. */
+  /** Divergentes em aberto: menor que o saldo do sistema. */
   faltas: number;
-  /** Divergentes: maior que o saldo do sistema. */
+  /** Divergentes em aberto: maior que o saldo do sistema. */
   sobras: number;
   /** Itens fechados como conferidos mas com diferença registrada (ver o cabeçalho do módulo). */
   conferidosComDiferenca: number;
   valorConferidosComDiferenca: number;
-  /** Valor do erro dos itens divergentes. */
+  /**
+   * Divergências já resolvidas por contagem posterior (bateu ou foi medida de
+   * novo) — contam em `divergentes` e na acuracidade, mas não no valor.
+   */
+  regularizados: number;
+  valorRegularizado: number;
+  /** Valor do erro EM ABERTO: divergentes que nenhuma contagem posterior resolveu. */
   valorTotal: number;
   valorFalta: number;
   valorSobra: number;
@@ -246,7 +328,7 @@ export function resumirAnalise(linhas: LinhaAnalise[]): ResumoAnalise {
     acuracidade: null, acertoPrimeira: null, recontados: 0,
     itensDistintos: new Set(linhas.map((l) => l.chave)).size,
     faltas: 0, sobras: 0, conferidosComDiferenca: 0, valorConferidosComDiferenca: 0,
-    valorTotal: 0, valorFalta: 0, valorSobra: 0, valorEstimado: 0,
+    regularizados: 0, valorRegularizado: 0, valorTotal: 0, valorFalta: 0, valorSobra: 0, valorEstimado: 0,
   };
   let acertosPrimeira = 0;
   for (const l of linhas) {
@@ -261,6 +343,11 @@ export function resumirAnalise(linhas: LinhaAnalise[]): ResumoAnalise {
     if (l.status === 'conferido') {
       r.conferidosComDiferenca += 1;
       r.valorConferidosComDiferenca += v;
+      continue;
+    }
+    if (l.regularizadaPor) {
+      r.regularizados += 1;
+      r.valorRegularizado += v;
       continue;
     }
     if (l.diferenca < 0) { r.faltas += 1; r.valorFalta += v; } else { r.sobras += 1; r.valorSobra += v; }
@@ -291,7 +378,7 @@ function agrupar(linhas: LinhaAnalise[], chaveDe: (l: LinhaAnalise) => string): 
     const g = mapa.get(chave) ?? { chave, encerrados: 0, conferidos: 0, divergentes: 0, acuracidade: null, valor: 0 };
     g.encerrados += 1;
     if (l.status === 'conferido') g.conferidos += 1; else g.divergentes += 1;
-    if (l.status === 'divergente' && l.diferenca !== null && l.diferenca !== 0) g.valor += l.valor ?? 0;
+    if (ehDivergenciaEmAberto(l)) g.valor += l.valor ?? 0;
     mapa.set(chave, g);
   }
   return [...mapa.values()].map((g) => ({ ...g, acuracidade: (g.conferidos / g.encerrados) * 100 }));
@@ -317,13 +404,37 @@ export function porClasse(linhas: LinhaAnalise[]): GrupoAnalise[] {
 const porValorDepoisQuantidade = (a: LinhaAnalise, b: LinhaAnalise) =>
   (b.valor ?? -1) - (a.valor ?? -1) || Math.abs(b.diferenca!) - Math.abs(a.diferenca!);
 
-/** Itens que terminaram divergentes, do maior valor para o menor (sem valor: pela quantidade). */
+/**
+ * Divergências EM ABERTO, do maior valor para o menor (sem valor: pela
+ * quantidade). As já resolvidas por contagem posterior estão em
+ * `divergenciasRegularizadas`.
+ */
 export function maioresDivergencias(linhas: LinhaAnalise[], limite = 15): LinhaAnalise[] {
   return linhas
-    .filter((l) => !l.baixaPendente && l.status === 'divergente' && l.diferenca !== null && l.diferenca !== 0)
+    .filter(ehDivergenciaEmAberto)
     .sort(porValorDepoisQuantidade)
     .slice(0, limite);
 }
+
+/** Divergências que uma contagem posterior resolveu, as de maior valor primeiro. */
+export function divergenciasRegularizadas(linhas: LinhaAnalise[], limite = Number.POSITIVE_INFINITY): LinhaAnalise[] {
+  return linhas
+    .filter((l) => ehDivergenciaComValor(l) && !!l.regularizadaPor)
+    .sort(porValorDepoisQuantidade)
+    .slice(0, limite);
+}
+
+/** Dia (AAAA-MM-DD, no fuso do aparelho) de um `momento` — o lançamento vem em UTC. */
+export function diaDoMomento(momento: string): string {
+  if (!momento.includes('T')) return momento.slice(0, 10);
+  const d = new Date(momento);
+  return Number.isNaN(d.getTime()) ? momento.slice(0, 10) : paraISOLocal(d);
+}
+
+export const ROTULO_REGULARIZACAO: Record<Regularizacao['tipo'], string> = {
+  conferiu: 'Recontagem bateu',
+  nova_divergencia: 'Contada de novo (vale a mais recente)',
+};
 
 /** Itens fechados como conferidos mas com diferença registrada, os de maior valor primeiro. */
 export function conferidosComDiferenca(linhas: LinhaAnalise[], limite = 15): LinhaAnalise[] {

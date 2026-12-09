@@ -10,7 +10,8 @@
  *   ATUAIS da ZL0024, do maior valor para o menor;
  * - inventários (dias de contagem) com a primeira e a última contagem lançada;
  * - acuracidade por depósito, junto da cobertura da ZL0024 naquele depósito;
- * - divergências, do maior valor de erro para o menor.
+ * - divergências EM ABERTO, do maior valor de erro para o menor;
+ * - divergências já regularizadas por contagem posterior (fora do valor).
  *
  * As contas de acuracidade e valor do erro são as de `inventarioAnalise.ts`
  * (divergentes só; baixa pendente fora) — o PDF não pode dar número diferente
@@ -20,7 +21,7 @@
 import { normalizeCode } from './almoxarifado';
 import { chaveItem, type ItemInventario } from './inventarioCiclico';
 import {
-  maioresDivergencias, porDeposito, resumirAnalise,
+  divergenciasRegularizadas, maioresDivergencias, porDeposito, resumirAnalise,
   type CoberturaAnalise, type LinhaAnalise, type ResumoAnalise,
 } from './inventarioAnalise';
 import type { EstoqueItem } from '../types';
@@ -64,6 +65,9 @@ export interface ItemRelatorio {
    */
   jaDivergiu: boolean;
   baixaPendente: boolean;
+  /** A divergência desta linha já foi resolvida por contagem posterior (fora do recorte). */
+  regularizado: boolean;
+  /** Valor do erro em aberto; `null` quando conferido ou já regularizado. */
   valorErro: number | null;
   valorEstimado: boolean;
 }
@@ -107,7 +111,10 @@ export interface RelatorioAuditoria {
   itens: ItemRelatorio[];
   inventarios: InventarioResumoRelatorio[];
   depositos: DepositoRelatorio[];
+  /** Divergências em aberto — as que somam no valor do erro. */
   divergencias: LinhaAnalise[];
+  /** Divergências resolvidas por contagem posterior (bateu ou foi medida de novo). */
+  regularizadas: LinhaAnalise[];
   /** Soma do valor de estoque atual dos itens contados no recorte. */
   valorEstoqueItensContados: number;
   cobertura: CoberturaAnalise;
@@ -138,7 +145,7 @@ export const ROTULO_MODO_RELATORIO: Record<ModoRelatorioInventario, string> = {
 
 export const ROTULO_FILTRO_ITENS: Record<FiltroItensRelatorio, string> = {
   todos: 'Todos os itens contados',
-  divergentes: 'Só divergentes',
+  divergentes: 'Divergentes em aberto',
   ja_divergiram: 'Já tiveram divergência',
   conferidos: 'Só conferidos',
   em_aberto: 'Em aberto',
@@ -147,7 +154,7 @@ export const ROTULO_FILTRO_ITENS: Record<FiltroItensRelatorio, string> = {
 /** Recorte da lista de itens do analítico. Os indicadores continuam sobre o período inteiro. */
 export function filtrarItensRelatorio(itens: ItemRelatorio[], filtro: FiltroItensRelatorio): ItemRelatorio[] {
   switch (filtro) {
-    case 'divergentes': return itens.filter((i) => i.status === 'divergente');
+    case 'divergentes': return itens.filter((i) => i.status === 'divergente' && !i.regularizado);
     case 'ja_divergiram': return itens.filter((i) => i.jaDivergiu);
     case 'conferidos': return itens.filter((i) => i.status === 'conferido');
     case 'em_aberto': return itens.filter((i) => i.status === 'pendente' || i.status === 'aguardando_decisao');
@@ -231,7 +238,8 @@ export function montarRelatorioAuditoria(
       status: l.status,
       jaDivergiu: divergiu,
       baixaPendente: !!l.baixaPendente,
-      valorErro: l.status === 'divergente' && l.diferenca ? l.valor : null,
+      regularizado: !!l.regularizadaPor,
+      valorErro: l.status === 'divergente' && l.diferenca && !l.regularizadaPor ? l.valor : null,
       valorEstimado: l.valorEstimado,
     };
   }).sort((a, b) =>
@@ -297,6 +305,7 @@ export function montarRelatorioAuditoria(
     inventarios: inventariosRel,
     depositos,
     divergencias: maioresDivergencias(linhas, Number.POSITIVE_INFINITY),
+    regularizadas: divergenciasRegularizadas(linhas),
     valorEstoqueItensContados: itens.reduce((s, i) => s + i.valorEstoqueAtual, 0),
     cobertura,
   };

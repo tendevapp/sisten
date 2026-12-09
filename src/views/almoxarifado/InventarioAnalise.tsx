@@ -26,8 +26,8 @@ import {
   ROTULO_STATUS_ITEM, chaveItem, chaveMaterial, depositoForaDoInventario, diasEntre, historicoPorMaterial,
 } from '../../lib/inventarioCiclico';
 import {
-  FILTRO_VAZIO, ROTULO_FAIXA_IDADE, ROTULO_ORIGEM, SEM_CLASSE, aplicarFiltro, coberturaAnalise, conferidosComDiferenca,
-  contadosComBaixaPendente,
+  FILTRO_VAZIO, ROTULO_FAIXA_IDADE, ROTULO_ORIGEM, ROTULO_REGULARIZACAO, SEM_CLASSE, aplicarFiltro, coberturaAnalise,
+  conferidosComDiferenca, contadosComBaixaPendente, diaDoMomento, divergenciasRegularizadas, ehDivergenciaEmAberto,
   faixaDeIdade, linhasAnalise, maioresDivergencias, porClasse, porDeposito, porDia, precosPorMaterial, reincidentes,
   resumirAnalise,
   type FaixaIdade, type FiltroAnalise, type LinhaAnalise, type OrigemInventario,
@@ -95,8 +95,24 @@ function Diferenca({ valor }: { valor: number | null }) {
   return <span className="font-bold tabular" style={{ color: cor }}>{valor > 0 ? '+' : ''}{formatQtd(valor)}</span>;
 }
 
+/** Valor que ainda falta regularizar: só a divergência em aberto (ver `marcarRegularizadas`). */
+const valorErroAberto = (l: LinhaAnalise): number => (ehDivergenciaEmAberto(l) ? l.valor ?? 0 : 0);
+
+/** "INV-091226-01 em 09/12" — a contagem que resolveu a divergência. */
+const textoRegularizacao = (l: LinhaAnalise): string =>
+  l.regularizadaPor
+    ? `${ROTULO_REGULARIZACAO[l.regularizadaPor.tipo]} — ${l.regularizadaPor.inventario} em ${formatDateBR(diaDoMomento(l.regularizadaPor.momento))}`
+    : '';
+
 function Valor({ linha }: { linha: LinhaAnalise }) {
   if (linha.valor === null) return <span style={{ color: 'var(--ink-muted)' }}>—</span>;
+  if (linha.regularizadaPor) {
+    return (
+      <span className="tabular line-through" style={{ color: 'var(--ink-muted)' }} title={`Fora do valor do erro: ${textoRegularizacao(linha)}`}>
+        {linha.valorEstimado && '≈ '}{formatBRL(linha.valor)}
+      </span>
+    );
+  }
   return (
     <span
       className="font-bold tabular"
@@ -188,6 +204,7 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
   const depositos = useMemo(() => porDeposito(linhas), [linhas]);
   const classes = useMemo(() => porClasse(linhas), [linhas]);
   const piores = useMemo(() => maioresDivergencias(linhas, 15), [linhas]);
+  const regularizadas = useMemo(() => divergenciasRegularizadas(linhas), [linhas]);
   const toleradas = useMemo(() => conferidosComDiferenca(linhas, 15), [linhas]);
   const comBaixaPendente = useMemo(() => contadosComBaixaPendente(linhas), [linhas]);
   const reincidencias = useMemo(() => reincidentes(linhas).slice(0, 15), [linhas]);
@@ -265,10 +282,11 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
     {
       header: 'Situação',
       render: (l) => {
-        const isOk = l.status === 'conferido';
-        const isDiv = l.status === 'divergente';
+        const isOk = l.status === 'conferido' || !!l.regularizadaPor;
+        const isDiv = l.status === 'divergente' && !l.regularizadaPor;
         return (
           <span
+            title={l.regularizadaPor ? textoRegularizacao(l) : undefined}
             className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap"
             style={{
               background: isOk
@@ -279,7 +297,7 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
               color: isOk ? 'var(--status-good)' : isDiv ? 'var(--status-critical)' : 'var(--ink-secondary)',
             }}
           >
-            {ROTULO_STATUS_ITEM[l.status] || l.status}
+            {l.regularizadaPor ? 'Regularizada' : ROTULO_STATUS_ITEM[l.status] || l.status}
           </span>
         );
       },
@@ -321,7 +339,7 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
     {
       key: 'status',
       label: 'Situação',
-      valueOf: (l) => ROTULO_STATUS_ITEM[l.status] || l.status,
+      valueOf: (l) => (l.regularizadaPor ? 'Divergente (regularizada)' : ROTULO_STATUS_ITEM[l.status] || l.status),
     },
     {
       key: 'deposito',
@@ -453,7 +471,7 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
       items,
       groupBy: (l) => formatDeposito(l.deposito),
       groupLabelHeader: 'Depósito',
-      valueOf: (l) => l.valor ?? 0,
+      valueOf: valorErroAberto,
       formatValue: formatBRL,
       valueHeader: 'Valor do Erro',
       unidadeItem: 'item(ns)',
@@ -478,7 +496,7 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
       items,
       groupBy: (l) => (l.status === 'conferido' ? 'Conferidos (Bateram)' : l.status === 'divergente' ? 'Divergentes' : 'Outros'),
       groupLabelHeader: 'Resultado',
-      valueOf: (l) => l.valor ?? 0,
+      valueOf: valorErroAberto,
       formatValue: formatBRL,
       valueHeader: 'Valor do Erro',
       unidadeItem: 'item(ns)',
@@ -502,7 +520,7 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
       items,
       groupBy: (l) => formatDeposito(l.deposito),
       groupLabelHeader: 'Depósito',
-      valueOf: (l) => l.valor ?? 0,
+      valueOf: valorErroAberto,
       formatValue: formatBRL,
       valueHeader: 'Valor do Erro',
       unidadeItem: 'item(ns)',
@@ -573,7 +591,7 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
       items,
       groupBy: (l) => formatDeposito(l.deposito),
       groupLabelHeader: 'Depósito',
-      valueOf: (l) => l.valor ?? 0,
+      valueOf: valorErroAberto,
       formatValue: formatBRL,
       valueHeader: 'Valor do Erro',
       unidadeItem: 'item(ns)',
@@ -1027,20 +1045,24 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
               value={resumo.divergentes}
               format={(v) => formatInt(Math.round(v))}
               share={resumo.encerrados > 0 ? resumo.divergentes / resumo.encerrados : 0}
-              detail={`${formatInt(resumo.faltas)} faltas · ${formatInt(resumo.sobras)} sobras`}
+              detail={
+                `${formatInt(resumo.faltas)} faltas · ${formatInt(resumo.sobras)} sobras em aberto`
+                + (resumo.regularizados > 0 ? ` · ${formatInt(resumo.regularizados)} já regularizados` : '')
+              }
               accent="var(--status-critical)"
               onClick={() => handleAbrirModalKpi('Itens divergentes', linhas.filter((l) => l.status === 'divergente' && !l.baixaPendente))}
             />
             <KpiCard
-              label="Valor do erro"
+              label="Valor do erro em aberto"
               icon={DollarSign}
               display={formatBRLCompacto(resumo.valorTotal)}
               detail={
                 `falta ${formatBRLCompacto(resumo.valorFalta)} · sobra ${formatBRLCompacto(resumo.valorSobra)}`
                 + (resumo.valorEstimado > 0 ? ' · inclui estimativa' : '')
+                + (resumo.regularizados > 0 ? ` · ${formatBRLCompacto(resumo.valorRegularizado)} já regularizado` : '')
               }
               accent="var(--status-serious)"
-              onClick={() => handleAbrirModalKpi('Valor do erro (divergentes)', linhas.filter((l) => l.status === 'divergente' && !l.baixaPendente))}
+              onClick={() => handleAbrirModalKpi('Valor do erro em aberto', linhas.filter(ehDivergenciaEmAberto))}
             />
             <KpiCard
               label="Itens contados"
@@ -1130,14 +1152,16 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
           {/* Maiores divergências */}
           <section className="space-y-2">
             <div>
-              <h2 className="text-base font-extrabold" style={{ color: 'var(--ink-primary)' }}>Maiores divergências</h2>
+              <h2 className="text-base font-extrabold" style={{ color: 'var(--ink-primary)' }}>Maiores divergências em aberto</h2>
               <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-                Os 15 itens divergentes de maior valor no recorte. “≈” indica valor estimado pelo preço médio atual.
+                Os 15 itens divergentes de maior valor no recorte que ainda não foram recontados. “≈” indica valor estimado pelo preço médio atual.
               </p>
             </div>
             {piores.length === 0 ? (
               <div className="rounded-xl border border-dashed py-8 text-center text-xs" style={{ borderColor: 'var(--hairline)', color: 'var(--ink-muted)' }}>
-                Nenhum item com diferença no filtro selecionado.
+                {regularizadas.length > 0
+                  ? 'Todas as divergências do filtro já foram resolvidas por contagem posterior.'
+                  : 'Nenhum item com diferença no filtro selecionado.'}
               </div>
             ) : (
               <>
@@ -1197,6 +1221,91 @@ export default function InventarioAnalise({ user, onNavigate }: Props) {
               </>
             )}
           </section>
+
+          {/* Divergências já regularizadas por contagem posterior */}
+          {regularizadas.length > 0 && (
+            <section className="space-y-2">
+              <div>
+                <h2 className="flex flex-wrap items-center gap-2 text-base font-extrabold" style={{ color: 'var(--ink-primary)' }}>
+                  Divergências já regularizadas
+                  <button
+                    type="button"
+                    onClick={() => handleAbrirModalKpi('Divergências já regularizadas', regularizadas)}
+                    className="rounded-full px-2 py-0.5 text-[11px] font-bold"
+                    style={{ background: 'color-mix(in srgb, var(--status-good) 16%, transparent)', color: 'var(--status-good)' }}
+                  >
+                    {formatInt(resumo.regularizados)} itens · {formatBRLCompacto(resumo.valorRegularizado)}
+                  </button>
+                </h2>
+                <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+                  O mesmo material no mesmo depósito foi contado de novo depois e bateu (ou divergiu de novo, e vale a contagem mais recente).
+                  Continuam na acuracidade, mas não somam no valor do erro.
+                </p>
+              </div>
+              <TableCards>
+                {regularizadas.slice(0, 15).map((l) => (
+                  <TableCardRow key={`${l.inventarioId}-${l.chave}`} accent="var(--status-good)">
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="min-w-0 text-sm font-bold line-clamp-2" style={{ color: 'var(--ink-primary)' }}>{l.descricao || l.material}</p>
+                      <span className="shrink-0 text-sm"><Valor linha={l} /></span>
+                    </div>
+                    <p className="font-mono text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      {l.material} · {formatDeposito(l.deposito)} · {l.inventario} · {formatDateBR(l.data)}
+                    </p>
+                    <p className="text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                      Dif. <Diferenca valor={l.diferenca} /> · {textoRegularizacao(l)}
+                    </p>
+                  </TableCardRow>
+                ))}
+              </TableCards>
+              <TableDesktop>
+                <TableShell maxHeight="none">
+                  <table className="w-full text-xs">
+                    <TableHeadRow>
+                      <Th label="Data" />
+                      <Th label="Inventário" />
+                      <Th label="Material" />
+                      <Th label="Depósito" />
+                      <Th label="Diferença" align="right" />
+                      <Th label="Valor" align="right" />
+                      <Th label="Contagem seguinte" />
+                      <Th label="Resultado" />
+                    </TableHeadRow>
+                    <TableBody>
+                      {regularizadas.slice(0, 15).map((l) => (
+                        <Tr key={`${l.inventarioId}-${l.chave}`} accent="var(--status-good)">
+                          <Td numeric>{formatDateBR(l.data)}</Td>
+                          <Td mono>{l.inventario}</Td>
+                          <Td>
+                            <span className="font-mono font-bold" style={{ color: 'var(--ink-primary)' }}>{l.material}</span>
+                            <span className="block max-w-[320px] truncate" title={l.descricao}>{l.descricao || '—'}</span>
+                          </Td>
+                          <Td>{formatDeposito(l.deposito)}</Td>
+                          <Td align="right"><Diferenca valor={l.diferenca} /></Td>
+                          <Td align="right"><Valor linha={l} /></Td>
+                          <Td>
+                            <span className="font-mono">{l.regularizadaPor!.inventario}</span>
+                            <span className="block" style={{ color: 'var(--ink-muted)' }}>{formatDateBR(diaDoMomento(l.regularizadaPor!.momento))}</span>
+                          </Td>
+                          <Td>{ROTULO_REGULARIZACAO[l.regularizadaPor!.tipo]}</Td>
+                        </Tr>
+                      ))}
+                    </TableBody>
+                  </table>
+                </TableShell>
+              </TableDesktop>
+              {regularizadas.length > 15 && (
+                <button
+                  type="button"
+                  onClick={() => handleAbrirModalKpi('Divergências já regularizadas', regularizadas)}
+                  className="text-xs font-bold underline"
+                  style={{ color: 'var(--ink-secondary)' }}
+                >
+                  Ver as {formatInt(regularizadas.length)} divergências regularizadas
+                </button>
+              )}
+            </section>
+          )}
 
           <BaixaPendenteInventario linhas={comBaixaPendente} agora={pendentesAgora} onExportar={exportarBaixaPendente} />
 

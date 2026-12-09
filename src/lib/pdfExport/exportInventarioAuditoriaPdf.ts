@@ -10,7 +10,8 @@
  *  3. acuracidade por depósito (barras + tabela com cobertura);
  *  4. itens contados, separados por depósito: quantitativos e valor de
  *     estoque atual, do maior valor para o menor, com o dia da contagem;
- *  5. divergências, do maior valor de erro para o menor;
+ *  5. divergências em aberto, do maior valor de erro para o menor, e as já
+ *     regularizadas por contagem posterior (fora do valor do erro);
  *  6. notas de método e assinaturas.
  *
  * Os números vêm de `montarRelatorioAuditoria` (mesmas regras da tela).
@@ -24,6 +25,7 @@ import {
 import { descricaoDeposito, formatDeposito } from '../almoxarifado';
 import { formatBRL, formatInt, formatQtd } from '../format';
 import { ROTULO_STATUS_ITEM } from '../inventarioCiclico';
+import { ROTULO_REGULARIZACAO, diaDoMomento } from '../inventarioAnalise';
 import { dataHojeLocal } from '../dataLocal';
 import {
   OPCOES_RELATORIO_PADRAO, ROTULO_FILTRO_ITENS, ROTULO_MODO_RELATORIO, filtrarItensRelatorio,
@@ -280,9 +282,10 @@ export async function gerarRelatorioInventarioAuditoriaPdf(
       cor: PDF_COLORS.accentBlue,
     },
     {
-      rotulo: 'Valor do erro (divergentes)',
+      rotulo: 'Valor do erro em aberto',
       valor: formatBRL(r.valorTotal),
-      detalhe: `Faltas ${formatBRL(r.valorFalta)} (${r.faltas}) · Sobras ${formatBRL(r.valorSobra)} (${r.sobras})`,
+      detalhe: `Faltas ${formatBRL(r.valorFalta)} (${r.faltas}) · Sobras ${formatBRL(r.valorSobra)} (${r.sobras})`
+        + (r.regularizados > 0 ? ` · já regularizado ${formatBRL(r.valorRegularizado)} (${r.regularizados})` : ''),
       cor: r.valorTotal > 0 ? PDF_COLORS.badgeRedText : PDF_COLORS.badgeGreenText,
     },
   ]);
@@ -360,12 +363,13 @@ export async function gerarRelatorioInventarioAuditoriaPdf(
           i.saldoNaContagem == null ? '-' : formatQtd(i.saldoNaContagem),
           i.contado == null ? '-' : formatQtd(i.contado),
           dif(i.diferenca),
-          `${ROTULO_STATUS_ITEM[i.status]}${i.baixaPendente ? ' *' : ''}`,
+          `${i.regularizado ? 'Regularizado' : ROTULO_STATUS_ITEM[i.status]}${i.baixaPendente ? ' *' : ''}`,
         ]),
         (row, col) => {
           const i = itens[row];
           if (col === 9 && i.diferenca) return i.diferenca < 0 ? PDF_COLORS.badgeRedText : PDF_COLORS.badgeAmberText;
           if (col === 10) {
+            if (i.regularizado) return PDF_COLORS.badgeGreenText;
             if (i.status === 'divergente') return PDF_COLORS.badgeRedText;
             if (i.status === 'conferido') return PDF_COLORS.badgeGreenText;
           }
@@ -386,12 +390,17 @@ export async function gerarRelatorioInventarioAuditoriaPdf(
   if (opcoes.divergencias) {
     w.drawSectionHeader(
       analitico || rel.divergencias.length <= LIMITE_SINTETICO
-        ? 'Divergências - maior valor de erro primeiro'
-        : `Maiores divergências - ${LIMITE_SINTETICO} de ${formatInt(rel.divergencias.length)}`,
+        ? 'Divergências em aberto - maior valor de erro primeiro'
+        : `Maiores divergências em aberto - ${LIMITE_SINTETICO} de ${formatInt(rel.divergencias.length)}`,
       rel.divergencias.length,
     );
     if (divergencias.length === 0) {
-      w.drawCallout('Sem divergências', 'Nenhum item encerrou divergente no período e nos filtros deste relatório.');
+      w.drawCallout(
+        'Sem divergências em aberto',
+        rel.regularizadas.length > 0
+          ? 'Todas as divergências do período já foram resolvidas por contagem posterior (lista abaixo).'
+          : 'Nenhum item encerrou divergente no período e nos filtros deste relatório.',
+      );
     } else {
       w.drawTable(
         [
@@ -418,7 +427,44 @@ export async function gerarRelatorioInventarioAuditoriaPdf(
           return undefined;
         },
       );
-      desenharTotal(w, `Total do período: faltas ${formatBRL(r.valorFalta)} · sobras ${formatBRL(r.valorSobra)} · erro ${formatBRL(r.valorTotal)}`);
+      desenharTotal(w, `Em aberto no período: faltas ${formatBRL(r.valorFalta)} · sobras ${formatBRL(r.valorSobra)} · erro ${formatBRL(r.valorTotal)}`);
+    }
+
+    // Divergências que a contagem seguinte do mesmo material × depósito resolveu:
+    // ficam listadas para a auditoria ver o que saiu do valor e por quê.
+    const regularizadas = analitico ? rel.regularizadas : rel.regularizadas.slice(0, LIMITE_SINTETICO);
+    if (regularizadas.length > 0) {
+      w.drawSectionHeader(
+        analitico || rel.regularizadas.length <= LIMITE_SINTETICO
+          ? 'Divergências já regularizadas - contagem posterior'
+          : `Divergências já regularizadas - ${LIMITE_SINTETICO} de ${formatInt(rel.regularizadas.length)}`,
+        rel.regularizadas.length,
+      );
+      w.drawTable(
+        [
+          { label: 'Data', width: 54 },
+          { label: 'Inventário', width: 76 },
+          { label: 'Material', width: 58 },
+          { label: 'Descrição', width: 168 },
+          { label: 'Dep.', width: 34, align: 'center' },
+          { label: 'Diferença', width: 56, align: 'right' },
+          { label: 'Valor', width: 76, align: 'right' },
+          { label: 'Contagem seguinte', width: 92 },
+          { label: 'Resultado', width: 148 },
+        ],
+        regularizadas.map((l) => [
+          dataBR(l.data), l.inventario, l.material, l.descricao, l.deposito, dif(l.diferenca),
+          l.valor == null ? '-' : `${l.valorEstimado ? '~ ' : ''}${formatBRL(l.valor)}`,
+          `${l.regularizadaPor!.inventario} ${dataBR(diaDoMomento(l.regularizadaPor!.momento))}`,
+          ROTULO_REGULARIZACAO[l.regularizadaPor!.tipo],
+        ]),
+        (row, col) => {
+          const l = regularizadas[row];
+          if (col === 8) return l.regularizadaPor!.tipo === 'conferiu' ? PDF_COLORS.badgeGreenText : PDF_COLORS.badgeAmberText;
+          return undefined;
+        },
+      );
+      desenharTotal(w, `Fora do valor do erro: ${formatBRL(r.valorRegularizado)} em ${formatInt(r.regularizados)} divergência(s)`);
     }
   }
 
@@ -428,7 +474,8 @@ export async function gerarRelatorioInventarioAuditoriaPdf(
   desenharParagrafo(w, 'Contagem cega: o contador não vê o saldo do sistema. Cada item admite até 3 contagens; "Contagem lançada" mostra quantas contagens o item teve e o dia/mês em que foram registradas no SISTEN.');
   desenharParagrafo(w, 'Cobertura do estoque = materiais da ZL0024 já contados ao menos uma vez, em qualquer inventário, sobre o total de materiais da posição atual - a mesma conta do Inventário Cíclico. Os depósitos 0105, 0006, 0090 e 0300 não entram no inventário.');
   desenharParagrafo(w, 'Saldo e valor de estoque atual vêm da posição ZL0024 indicada no cabeçalho, somando as linhas do material no depósito. "Saldo cont." é o saldo do sistema no momento da contagem.');
-  desenharParagrafo(w, 'Valor do erro considera apenas itens encerrados como divergentes. Valores com "~" são estimados (diferença x preço médio atual da ZL0024); os demais vêm da planilha de inventário importada.');
+  desenharParagrafo(w, 'Valor do erro considera apenas itens encerrados como divergentes e ainda em aberto. Valores com "~" são estimados (diferença x preço médio atual da ZL0024); os demais vêm da planilha de inventário importada.');
+  desenharParagrafo(w, 'Divergência regularizada: o mesmo material no mesmo depósito foi contado de novo depois (em qualquer inventário, inclusive fora do período) e a contagem bateu - ou divergiu de novo, e então vale só a mais recente. Ela continua na acuracidade, mas sai do valor do erro, que mostra só o que falta regularizar.');
   if (r.conferidosComDiferenca > 0) {
     desenharParagrafo(w, `${formatInt(r.conferidosComDiferenca)} item(ns) do histórico importado foram fechados como conferidos mas trazem diferença registrada (${formatBRL(r.valorConferidosComDiferenca)}); não somam no valor do erro.`);
   }
