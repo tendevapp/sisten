@@ -256,7 +256,7 @@ export default function AvaliacaoFornecedores({ user }: Props) {
           onIndicado={() => { setIndicar(null); recarregarIndicacoes(); }}
         />
       )}
-      {aba === 'painel' && <TabPainel painel12={painel12} classes12={classes12} onFornecedor={setHistorico} versao={versao} />}
+      {aba === 'painel' && <TabPainel user={user} painel12={painel12} classes12={classes12} onFornecedor={setHistorico} versao={versao} />}
       {aba === 'relatorios' && (
         <TabRelatorios
           avaliacoes={avaliacoes}

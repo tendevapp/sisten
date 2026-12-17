@@ -568,3 +568,62 @@ export async function definirClasseFornecedor(
   });
   if (error) throw new Error(error.message);
 }
+
+// ---------------------------------------------------------------------------
+// Solicitação de documentos (ISO / Termo de Compromisso) — Painel
+// ---------------------------------------------------------------------------
+
+const tabSolicDocs = () => (supabase.from as any)('sup_aval_solicitacoes_docs');
+
+export interface SolicitacaoDocs {
+  id: string;
+  chave: string;
+  fornecedor_codigo: string | null;
+  fornecedor_nome: string;
+  emails: string;
+  assunto: string;
+  enviado_por: string | null;
+  enviado_por_nome: string | null;
+  enviado_em: string;
+}
+
+/** Último envio por fornecedor (chave de `chaveSolicitacao`). */
+export async function listarSolicitacoesDocs(): Promise<Map<string, SolicitacaoDocs>> {
+  const mapa = new Map<string, SolicitacaoDocs>();
+  // Paginado: o PostgREST corta em 1.000 linhas sem avisar.
+  for (let de = 0; ; de += 1000) {
+    const { data, error } = await tabSolicDocs()
+      .select('id, chave, fornecedor_codigo, fornecedor_nome, emails, assunto, enviado_por, enviado_por_nome, enviado_em')
+      .order('enviado_em', { ascending: false })
+      .range(de, de + 999);
+    if (error) throw new Error(error.message);
+    for (const s of (data || []) as SolicitacaoDocs[]) if (!mapa.has(s.chave)) mapa.set(s.chave, s);
+    if (!data || data.length < 1000) break;
+  }
+  return mapa;
+}
+
+export async function registrarSolicitacoesDocs(
+  linhas: Array<{ chave: string; fornecedor_codigo: string | null; fornecedor_nome: string; cnpj: string | null; emails: string[] }>,
+  assunto: string,
+  usuario: { id: string; name?: string | null },
+): Promise<void> {
+  if (!linhas.length) return;
+  const { error } = await tabSolicDocs().insert(linhas.map(l => ({
+    chave: l.chave,
+    fornecedor_codigo: l.fornecedor_codigo,
+    fornecedor_nome: l.fornecedor_nome,
+    cnpj: l.cnpj,
+    emails: l.emails.join('; '),
+    assunto,
+    enviado_por: usuario.id,
+    enviado_por_nome: usuario.name || null,
+  })));
+  if (error) throw new Error(error.message);
+}
+
+/** Desfaz a marca de envio (abriu o Outlook mas não mandou). */
+export async function excluirSolicitacaoDocs(id: string): Promise<void> {
+  const { error } = await tabSolicDocs().delete().eq('id', id);
+  if (error) throw new Error(error.message);
+}
